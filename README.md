@@ -112,11 +112,57 @@ the legacy and 5.3+ APIs. Depth/normal validation requires the optional
 python -m pip install -e ".[validation]"
 ```
 
+## COLMAP multi-view reconstruction test
+
+`photara-forge colmap-test` imports a COLMAP text model, object masks, sparse
+points and an optional reconstructed mesh, then renders the mesh from the
+COLMAP cameras with Blender and validates the result.
+
+```powershell
+photara-forge colmap-test `
+  --colmap "D:\ScanVideo\ori_img\sparse\0" `
+  --images "D:\ScanVideo\ori_img\images" `
+  --masks "D:\ScanVideo\ori_img\masks" `
+  --mesh "D:\ScanVideo\ori_img\mesh.ply" `
+  --out runs/colmap_test_all `
+  --views 76 `
+  --resolution 400 `
+  --decimate-faces 120000 `
+  --blender "D:\ProgramTool\blender-5.3.0-alpha+main.c654ff9c1512-windows.amd64-release\blender.exe"
+```
+
+Verified result on the provided `statue_alex` sequence
+(76 views, 400 px, 120k-face evaluation mesh):
+
+| check | result |
+| --- | ---: |
+| COLMAP reprojection median | **0.455 px** |
+| COLMAP reprojection p95 | **2.21 px** |
+| Blender silhouette IoU mean | **0.9607** |
+| Blender silhouette IoU min | **0.9054** |
+| filtered sparse points | 34,375 |
+| point-to-mesh median distance | **0.00894 scene units** |
+| point-to-mesh p95 distance | **0.0306 scene units** |
+| point coverage (0.0717 scene-unit threshold) | **99.94%** |
+| validation status | **passed** |
+
+Sparse points are filtered by (1) mesh bounds, (2) proximity to the dense mesh
+surface and (3) projection into at least two object masks. The worst view is
+reported together with a mask overlay so mesh holes/artifacts can be inspected
+instead of being hidden by the aggregate score.
+
+Artifacts: `reference/bundle.json`, `reference/points3D_filtered.ply`,
+`evaluation_mesh.ply`, `scene.json`, `blender/blender_out/` and
+`colmap_test_result.json`.
+
 ## What is implemented
 
 - **Reference Bundle** (`photara_forge/reference/`): text spec, one or more
   views, calibrated cameras, masks, depth/normal maps, confidence maps,
   per-part masks, optional point cloud / reference mesh paths.
+- **COLMAP importer** (`reference/colmap.py`): PINHOLE/SIMPLE_PINHOLE/OPENCV
+  intrinsics, `(qw,qx,qy,qz)` world-to-camera poses, reprojection diagnostics,
+  mask-aware view selection, and sparse-point filtering.
 - **Camera convention** (`camera.py`): one explicit OpenCV-style convention,
   including projection, unprojection, look-at construction, serialization, and
   tests.
@@ -124,7 +170,8 @@ python -m pip install -e ".[validation]"
   parameters, transforms, constraints, evidence, modifiable/protected
   parameters, bounds, metric snapshots, JSON serialization.
 - **Parametric geometry**: hollow lathe body, circular-arc swept handle,
-  generic polyline tube, box, cylinder, sphere, structured transforms.
+  generic polyline tube, box, cylinder, sphere, imported mesh parts, structured
+  transforms.
 - **Deterministic renderer** (`renderer/software.py`): silhouette, camera-space
   depth, camera-space normals, part ID/mask buffers.
 - **Evaluator** (`evaluator/`): silhouette IoU, bidirectional boundary

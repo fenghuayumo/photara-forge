@@ -239,7 +239,17 @@ def build_part_mesh(part: PartNode) -> trimesh.Trimesh:
         "tube": build_tube_mesh,
         "curve_sweep": build_tube_mesh,
     }
-    if part.semantic_type == "box":
+    if part.semantic_type in {"mesh", "imported_mesh"}:
+        mesh_path = part.parameters.get("mesh_path")
+        if not mesh_path:
+            raise ValueError(f"{part.id}.parameters.mesh_path is required")
+        loaded = trimesh.load(str(mesh_path), force="mesh", process=False)
+        if isinstance(loaded, trimesh.Scene):
+            loaded = loaded.dump(concatenate=True)
+        if not isinstance(loaded, trimesh.Trimesh):
+            raise ValueError(f"could not load a triangle mesh from {mesh_path}")
+        mesh = loaded.copy()
+    elif part.semantic_type == "box":
         extents = part.parameters.get("extents", [1.0, 1.0, 1.0])
         mesh = trimesh.creation.box(extents=np.asarray(extents, dtype=np.float64))
     elif part.semantic_type == "cylinder":

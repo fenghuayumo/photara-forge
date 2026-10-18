@@ -48,6 +48,21 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--out", default="runs/sensitivity_benchmark")
     benchmark.add_argument("--resolution", type=int, default=96)
     benchmark.add_argument("--surface-samples", type=int, default=1200)
+
+    colmap_test = subparsers.add_parser(
+        "colmap-test",
+        help="Build a COLMAP reference bundle and validate a reconstructed mesh",
+    )
+    colmap_test.add_argument("--colmap", required=True, help="COLMAP sparse/0 directory")
+    colmap_test.add_argument("--images", required=True)
+    colmap_test.add_argument("--masks", required=True)
+    colmap_test.add_argument("--mesh", required=True)
+    colmap_test.add_argument("--out", required=True)
+    colmap_test.add_argument("--views", type=int, default=12)
+    colmap_test.add_argument("--resolution", type=int, default=500)
+    colmap_test.add_argument("--decimate-faces", type=int, default=120000)
+    colmap_test.add_argument("--blender", default=None)
+    colmap_test.add_argument("--no-run", action="store_true")
     return parser
 
 
@@ -114,6 +129,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.out,
             resolution=args.resolution,
             surface_sample_count=args.surface_samples,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.command == "colmap-test":
+        from photara_forge.colmap_pipeline import run_colmap_statue_test
+
+        result = run_colmap_statue_test(
+            colmap_dir=args.colmap,
+            images_dir=args.images,
+            masks_dir=args.masks,
+            mesh_path=args.mesh,
+            out_dir=args.out,
+            max_views=args.views,
+            resolution=args.resolution,
+            decimate_faces=args.decimate_faces,
+            blender_bin=args.blender,
+            run_blender=not args.no_run,
         )
         print(json.dumps(result, indent=2))
         return 0
