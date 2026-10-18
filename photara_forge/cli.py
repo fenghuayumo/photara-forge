@@ -17,9 +17,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     demo = subparsers.add_parser("demo", help="Run the synthetic closed-loop mug demo")
     demo.add_argument("--out", default="runs/mug_demo", help="Run output directory")
-    demo.add_argument("--iterations", type=int, default=8)
+    demo.add_argument("--iterations", type=int, default=12)
     demo.add_argument("--resolution", type=int, default=128)
-    demo.add_argument("--max-candidates", type=int, default=6)
+    demo.add_argument("--max-candidates", type=int, default=8)
     demo.add_argument("--target-score", type=float, default=0.95)
     demo.add_argument("--patience", type=int, default=2)
     demo.add_argument("--surface-samples", type=int, default=2000)
@@ -41,6 +41,13 @@ def build_parser() -> argparse.ArgumentParser:
     export_blender.add_argument(
         "--run", action="store_true", help="Execute Blender in background mode"
     )
+
+    benchmark = subparsers.add_parser(
+        "benchmark", help="Check metric sensitivity on controlled perturbations"
+    )
+    benchmark.add_argument("--out", default="runs/sensitivity_benchmark")
+    benchmark.add_argument("--resolution", type=int, default=96)
+    benchmark.add_argument("--surface-samples", type=int, default=1200)
     return parser
 
 
@@ -87,6 +94,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.out,
             blender_bin=args.blender,
             run_blender=args.run,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.command == "benchmark":
+        from photara_forge.benchmark import run_sensitivity_benchmark
+
+        result = run_sensitivity_benchmark(
+            args.out,
+            resolution=args.resolution,
+            surface_sample_count=args.surface_samples,
         )
         print(json.dumps(result, indent=2))
         return 0

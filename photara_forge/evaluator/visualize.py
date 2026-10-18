@@ -27,7 +27,8 @@ def boundary_heatmap(reference: np.ndarray, prediction: np.ndarray) -> np.ndarra
     image = np.zeros((*reference.shape, 3), dtype=np.uint8)
     if finite.any():
         scale = max(float(np.percentile(distance[finite], 95)), 1e-6)
-        normalized = np.clip(distance / scale, 0.0, 1.0)
+        normalized = np.zeros_like(distance)
+        normalized[finite] = np.clip(distance[finite] / scale, 0.0, 1.0)
         colored = cv2.applyColorMap(
             (normalized * 255).astype(np.uint8), cv2.COLORMAP_TURBO
         )

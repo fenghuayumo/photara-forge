@@ -1,0 +1,197 @@
+# Photara Forge
+
+Reference-conditioned 3D modeling agent with a **closed-loop geometric
+verification** MVP for Blender-oriented workflows.
+
+The implementation follows `design.md`: LLM/heuristic planning proposes
+structured parameter changes, deterministic geometry code executes them,
+the evaluator measures 2D/2.5D/3D/mesh quality, and the controller accepts an
+improvement or rolls back to the historical best scene.
+
+> Current stage: initial runnable version (P0--P3 of the design roadmap).
+> The synthetic mug fixture is intentionally small but exercises the complete
+> loop: reference analysis, parametric geometry, rendering, scoring,
+> component-level diagnosis, measured repair, candidate comparison, versioning,
+> rollback, and export.
+
+## Quick start
+
+```powershell
+python -m pip install -e .
+photara-forge demo --out runs/mug_demo --iterations 12 --resolution 128
+```
+
+The demo:
+
+1. generates a synthetic mug reference bundle from three calibrated views
+   (silhouette, camera-space depth, camera-space normals, per-part masks);
+2. starts from a deliberately wrong mug (wrong body width/height and handle
+   dimensions/placement);
+3. evaluates candidates with a deterministic software rasterizer;
+4. proposes measured repairs, accepts only non-regressing improvements, and
+   rolls back rejected candidates;
+5. writes the best scene, meshes, renders, reports, thumbnails, and history.
+
+Typical result at 128 px, 12 iteration budget:
+
+| metric | initial | final |
+| --- | ---: | ---: |
+| silhouette IoU | ~0.78 | ~0.98 |
+| part IoU mean | ~0.57 | ~0.96 |
+| normalized depth MAE | ~0.033 | ~0.0016 |
+| surface coverage | ~0.21 | 1.00 |
+| mesh watertight | yes | yes |
+
+The internal ranking score is only a controller convenience. The report keeps
+raw metrics and per-part/per-view diagnostics, as required by the design.
+
+## Commands
+
+```powershell
+# Closed-loop synthetic demo
+photara-forge demo --out runs/mug_demo --iterations 12 --resolution 128
+
+# Evaluate an existing scene against a reference bundle
+photara-forge evaluate `
+  --scene runs/mug_demo/final/final_scene.json `
+  --reference runs/mug_demo/reference/bundle.json `
+  --out runs/mug_demo/recheck
+
+# Controlled perturbation benchmark: does the metric notice known errors?
+photara-forge benchmark --out runs/sensitivity_benchmark --resolution 96
+
+# Export OBJ assets + a generated Blender script
+photara-forge export-blender `
+  --scene runs/mug_demo/final/final_scene.json `
+  --reference runs/mug_demo/reference/bundle.json `
+  --out runs/mug_blender
+
+# Execute the generated script in background Blender
+photara-forge export-blender ... --run --blender "C:\Path\To\blender.exe"
+```
+
+Blender is **not required** for the demo, evaluator, closed loop, or tests. The
+software renderer exists so geometric verification is reproducible on machines
+without Blender.
+
+## What is implemented
+
+- **Reference Bundle** (`photara_forge/reference/`): text spec, one or more
+  views, calibrated cameras, masks, depth/normal maps, confidence maps,
+  per-part masks, optional point cloud / reference mesh paths.
+- **Camera convention** (`camera.py`): one explicit OpenCV-style convention,
+  including projection, unprojection, look-at construction, serialization, and
+  tests.
+- **Scene Graph** (`photara_forge/scene/`): stable part IDs, semantic types,
+  parameters, transforms, constraints, evidence, modifiable/protected
+  parameters, bounds, metric snapshots, JSON serialization.
+- **Parametric geometry**: hollow lathe body, circular-arc swept handle,
+  generic polyline tube, box, cylinder, sphere, structured transforms.
+- **Deterministic renderer** (`renderer/software.py`): silhouette, camera-space
+  depth, camera-space normals, part ID/mask buffers.
+- **Evaluator** (`evaluator/`): silhouette IoU, bidirectional boundary
+  Chamfer/median/p95, signed distance field, depth MAE/RMSE/p95, normal angular
+  error, surface Chamfer/coverage, optional voxel IoU, mesh-quality checks.
+- **Diagnostics**: per-view disagreement regions, per-part metrics and ranks,
+  worst view/part, error types, width/height ratio and centroid-offset hints.
+- **Repair policy**: chooses which part/parameter to change from measured
+  errors, estimates scale targets from mask ratios and position targets from
+  centroid offsets, and adds bounded local search values.
+- **Controller**: evaluates candidates from the historical best, applies hard
+  mesh/parameter gates, rejects metric regressions, accepts only meaningful
+  improvements, and writes full candidate logs.
+- **Versioning** (`run_store.py`): accepted versions, rejected candidate
+  reports, `best.json`, scene/report snapshots, meshes, render passes,
+  diagnostics, and history.
+- **Blender backend** (`blender_backend/`): exports world-space OBJ parts,
+  generates a standalone `build_scene.py`, converts camera extrinsics to
+  Blender's camera convention, renders silhouette/depth/normal passes and
+  neutral Workbench views, saves `.blend`, and can invoke background Blender.
+
+## Artifact layout
+
+```text
+runs/mug_demo/
+  reference/
+    bundle.json
+    scene.obj
+    parts/body.obj, parts/handle.obj
+    views/front/{mask.png,depth.npy,normal.npy,rgb.png,part_*.png}
+  versions/v0000/ ... vNNNN/
+    scene.json
+    report.json
+    version.json
+    meshes/{body,handle}.{obj,ply}
+    renders/<view>/{mask.png,depth.npy,normal.npy,part_ids.npy}
+    diagnostics/<view>/{mask_overlay,boundary,depth_residual,normal_error}.png
+  candidates/<candidate_id>/{candidate.json,scene.json,report.json}
+  history.json
+  best.json
+  controller_result.json
+  final/final_scene.json
+  final/final_report.json
+  final/geometry/
+  summary.md
+  result.json
+```
+
+## Conventions
+
+- World up is **+Z**, units are metres in fixtures.
+- Camera: `X_cam = R @ X_world + t`; +X right, +Y down, +Z forward.
+- Projection: `u = fx*x/z + cx`, `v = fy*y/z + cy`; pixel centres at integer
+  coordinates; principal point `((w-1)/2, (h-1)/2)`.
+- Depth means camera-space Z, not Euclidean ray distance.
+- Normals are camera-space and oriented toward the camera.
+- A monocular depth/point map is a **visible-surface prior**, never complete 3D
+  truth; the bundle records source and confidence.
+
+## Tests
+
+```powershell
+python -m pytest
+```
+
+Current coverage includes camera conventions, geometry watertightness and
+parameter edits, silhouette/boundary/depth/normal/surface/mesh metrics,
+reproducibility, metric sensitivity to controlled perturbations, closed-loop
+improvement and version history, and Blender script generation.
+
+## Deliberately deferred
+
+- Learned monocular geometry (MoGe et al.): interface exists in
+  `reference/monocular_geometry.py`; no model is bundled.
+- Open-domain mesh editing, arbitrary topology, and high-fidelity hidden-side
+  reconstruction.
+- Multi-view triangulation and point-cloud registration beyond the reference
+  bundle schema.
+- Gradients/differentiable rendering and CMA-ES; the MVP uses measured targets
+  plus bounded coordinate search.
+- Material/lighting/appearance optimization. The Blender backend emits neutral
+  shading passes only.
+- End-to-end LLM planning. `agent/planner.py` defines the plan structure and a
+  deterministic mug recipe; an LLM can replace that planner without changing
+  geometry execution or evaluation.
+
+## Design mapping
+
+| Design priority | MVP status |
+| --- | --- |
+| Reproducible geometry benchmark + fixed cameras | Implemented (synthetic fixtures, sensitivity benchmark, software renderer) |
+| Parametric parts + structured operations | Implemented for the mug family |
+| Error report mapped to parts and tunable parameters | Implemented (per-part masks, ratios, centroid offsets, diagnoses) |
+| Optimizer, candidate comparison, best/rollback | Implemented (measured targets + coordinate search) |
+| Monocular geometry, multi-view point cloud, uncertainty | Interfaces/schema only |
+| Appearance stage | Neutral render only |
+
+## Next steps
+
+1. Add more object families and geometry tools (extrude, boolean, bevel,
+   curve sweep control points).
+2. Replace the software rasterizer with Blender render passes once a Blender
+   installation is available in CI, keeping the software path as a fast baseline.
+3. Add held-out views and a camera-perturbation test to quantify view
+   overfitting.
+4. Plug in MoGe outputs with confidence weighting and visible-surface-only
+   depth loss.
+5. Add appearance optimization after geometry gates stabilize.

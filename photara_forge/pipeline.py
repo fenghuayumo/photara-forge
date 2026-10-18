@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +16,6 @@ from photara_forge.datasets.fixtures import (
 from photara_forge.evaluator.diagnostics import localize_geometry_errors
 from photara_forge.evaluator.report import EvaluationReport
 from photara_forge.evaluator.visualize import write_rgb
-from photara_forge.reference.bundle import ReferenceBundle
 from photara_forge.scene.geometry import build_scene_meshes, compose_scene_mesh
 from photara_forge.scene.graph import SceneGraph
 
@@ -25,9 +23,9 @@ from photara_forge.scene.graph import SceneGraph
 def run_mug_demo(
     out_dir: str | Path,
     *,
-    iterations: int = 8,
+    iterations: int = 12,
     resolution: int = 128,
-    max_candidates: int = 6,
+    max_candidates: int = 8,
     target_score: float = 0.95,
     patience: int = 2,
     surface_sample_count: int = 2000,
