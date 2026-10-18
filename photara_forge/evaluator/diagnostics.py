@@ -44,6 +44,10 @@ def localize_geometry_errors(report: EvaluationReport) -> dict[str, Any]:
             error_types.append("surface_mismatch")
     if not metrics.get("mesh_all_watertight", False):
         error_types.append("mesh_quality")
+    for part in report.parts:
+        part_error = part.get("error_type")
+        if part_error and part_error != "none" and part_error not in error_types:
+            error_types.append(part_error)
     if not error_types:
         error_types.append("no_major_error")
 
