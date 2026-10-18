@@ -74,6 +74,44 @@ Blender is **not required** for the demo, evaluator, closed loop, or tests. The
 software renderer exists so geometric verification is reproducible on machines
 without Blender.
 
+## Verified with Blender 5.3
+
+The generated backend was executed and validated with **Blender 5.3.0 Alpha**
+(build `c654ff9c1512`):
+
+```powershell
+photara-forge export-blender `
+  --scene runs/final_demo/final/final_scene.json `
+  --reference runs/final_demo/reference/bundle.json `
+  --out runs/blender_verify5 `
+  --blender "D:\ProgramTool\blender-5.3.0-alpha+main.c654ff9c1512-windows.amd64-release\blender.exe" `
+  --run
+```
+
+Validation compares Blender's silhouette alpha, depth pass and normal pass
+against the reference bundle:
+
+| check | result |
+| --- | ---: |
+| silhouette IoU mean | **0.9801** |
+| silhouette IoU min | **0.9736** |
+| depth MAE | **0.000638 m** |
+| normal angular error mean | **1.73°** |
+| normal angular error p95 | **8.15°** |
+| validation status | **passed** |
+
+Artifacts: `blender_out/scene.blend`, `silhouette/*.png`, `passes/<view>/{depth,normal}.exr`,
+`neutral/*.png`, and `validation/blender_validation.json`.
+
+Blender 5.3 changed the compositor API (`Scene.compositing_node_group` instead
+of `Scene.node_tree`, and a new file-output-item API). The exporter handles both
+the legacy and 5.3+ APIs. Depth/normal validation requires the optional
+`OpenEXR` Python package:
+
+```powershell
+python -m pip install -e ".[validation]"
+```
+
 ## What is implemented
 
 - **Reference Bundle** (`photara_forge/reference/`): text spec, one or more
@@ -103,10 +141,11 @@ without Blender.
 - **Versioning** (`run_store.py`): accepted versions, rejected candidate
   reports, `best.json`, scene/report snapshots, meshes, render passes,
   diagnostics, and history.
-- **Blender backend** (`blender_backend/`): exports world-space OBJ parts,
+- **Blender backend** (`blender_backend/`): exports world-space Z-up OBJ parts,
   generates a standalone `build_scene.py`, converts camera extrinsics to
-  Blender's camera convention, renders silhouette/depth/normal passes and
-  neutral Workbench views, saves `.blend`, and can invoke background Blender.
+  Blender's camera convention, preserves OBJ axes on import, renders
+  silhouette/depth/normal passes and neutral Workbench views, saves `.blend`,
+  invokes background Blender, and validates the passes against the reference.
 
 ## Artifact layout
 
@@ -188,8 +227,8 @@ improvement and version history, and Blender script generation.
 
 1. Add more object families and geometry tools (extrude, boolean, bevel,
    curve sweep control points).
-2. Replace the software rasterizer with Blender render passes once a Blender
-   installation is available in CI, keeping the software path as a fast baseline.
+2. Optionally use Blender render passes as the evaluation backend in CI,
+   keeping the software path as a fast deterministic baseline.
 3. Add held-out views and a camera-perturbation test to quantify view
    overfitting.
 4. Plug in MoGe outputs with confidence weighting and visible-surface-only

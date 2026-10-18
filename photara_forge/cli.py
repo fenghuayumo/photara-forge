@@ -95,6 +95,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             blender_bin=args.blender,
             run_blender=args.run,
         )
+        if args.run and result.get("status") == "completed":
+            from photara_forge.blender_backend.validation import (
+                validate_blender_renders,
+            )
+
+            result["validation"] = validate_blender_renders(
+                Path(args.out) / "blender_out",
+                data,
+                Path(args.out) / "validation",
+            )
         print(json.dumps(result, indent=2))
         return 0
     if args.command == "benchmark":

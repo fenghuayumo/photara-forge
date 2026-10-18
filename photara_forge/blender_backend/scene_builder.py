@@ -39,6 +39,7 @@ import bpy
 import json
 import math
 import os
+import shutil
 from mathutils import Matrix
 
 CONFIG = json.loads(r"""{payload_json}""")
@@ -46,6 +47,12 @@ ASSET_DIR = CONFIG["asset_dir"]
 OUTPUT_DIR = CONFIG["output_dir"]
 SCENE_DATA = CONFIG["scene"]
 CAMERAS = CONFIG["cameras"]
+_DEFAULT_RENDER_DIR = os.path.dirname(
+    bpy.context.scene.render.filepath.rstrip("/\\\\")
+)
+COMPOSITOR_TMP = (
+    os.path.abspath(_DEFAULT_RENDER_DIR) if _DEFAULT_RENDER_DIR else bpy.app.tempdir
+)
 
 
 def clear_scene():
@@ -55,9 +62,11 @@ def clear_scene():
 def import_part(part_id):
     path = os.path.join(ASSET_DIR, "parts", part_id + ".obj")
     if hasattr(bpy.ops.wm, "obj_import"):
-        bpy.ops.wm.obj_import(filepath=path)
+        # Our OBJ assets are already Z-up with +Y as the horizontal forward
+        # axis.  Blender's default OBJ conversion assumes Y-up, so disable it.
+        bpy.ops.wm.obj_import(filepath=path, forward_axis="Y", up_axis="Z")
     else:
-        bpy.ops.import_scene.obj(filepath=path)
+        bpy.ops.import_scene.obj(filepath=path, axis_forward="Y", axis_up="Z")
     imported = list(bpy.context.selected_objects)
     for obj in imported:
         obj.name = part_id
@@ -115,7 +124,8 @@ def camera_matrix(camera_data):
     matrix = Matrix.Identity(4)
     for row in range(3):
         for column in range(3):
-            matrix[row][column] = blender_rotation[row][column]
+            # matrix_world columns are the camera basis vectors in world space.
+            matrix[column][row] = blender_rotation[row][column]
         matrix[row][3] = position[row]
     return matrix
 
@@ -141,11 +151,11 @@ def add_cameras():
 def configure_render_engine():
     scene = bpy.context.scene
     engines = bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items.keys()
-    if "CYCLES" in engines:
+    try:
         scene.render.engine = "CYCLES"
         scene.cycles.samples = 1
         scene.cycles.use_denoising = False
-    else:
+    except Exception:
         scene.render.engine = "BLENDER_EEVEE"
     scene.render.film_transparent = True
     scene.render.image_settings.file_format = "PNG"
@@ -154,20 +164,66 @@ def configure_render_engine():
     scene.view_settings.view_transform = "Standard"
 
 
-def configure_pass_output(pass_dir):
+def configure_pass_output(pass_dir, camera_name):
     scene = bpy.context.scene
-    scene.use_nodes = True
-    tree = scene.node_tree
-    tree.nodes.clear()
-    layers = tree.nodes.new("CompositorNodeRLayers")
-    output = tree.nodes.new("CompositorNodeOutputFile")
-    output.base_path = pass_dir
-    output.format.image_settings.file_format = "OPEN_EXR"
-    output.format.image_settings.color_depth = "32"
-    output.file_slots[0].path = "depth_"
-    output.file_slots.new("normal_")
-    tree.links.new(layers.outputs["Depth"], output.inputs[0])
-    tree.links.new(layers.outputs["Normal"], output.inputs[1])
+    # Blender <= 5.2 exposes Scene.node_tree.  Blender 5.3+ moved compositor
+    # nodes to Scene.compositing_node_group and changed the file-output API.
+    if hasattr(scene, "node_tree") and not hasattr(scene, "compositing_node_group"):
+        scene.use_nodes = True
+        tree = scene.node_tree
+        tree.nodes.clear()
+        layers = tree.nodes.new("CompositorNodeRLayers")
+        output = tree.nodes.new("CompositorNodeOutputFile")
+        output.base_path = pass_dir
+        output.format.image_settings.file_format = "OPEN_EXR"
+        output.format.image_settings.color_depth = "32"
+        output.file_slots[0].path = "depth_"
+        output.file_slots.new("normal_")
+        tree.links.new(layers.outputs["Depth"], output.inputs[0])
+        tree.links.new(layers.outputs["Normal"], output.inputs[1])
+        return []
+
+    group = bpy.data.node_groups.new("PhotaraPasses_" + camera_name, "CompositorNodeTree")
+    scene.compositing_node_group = group
+    layers = group.nodes.new("CompositorNodeRLayers")
+    moved = []
+    for kind, socket_name in (("depth", "Depth"), ("normal", "Normal")):
+        output = group.nodes.new("CompositorNodeOutputFile")
+        base_name = "phf_" + camera_name + "_" + kind + "_"
+        output.file_name = base_name
+        output.use_file_extension = True
+        item = output.file_output_items.new("RGBA", kind)
+        item.format.file_format = "OPEN_EXR"
+        item.format.color_depth = "32"
+        item.format.color_mode = "RGBA"
+        item.override_node_format = True
+        group.links.new(layers.outputs[socket_name], output.inputs[0])
+        moved.append((kind, base_name))
+    return moved
+
+
+def collect_pass_files(pass_dir, bases):
+    os.makedirs(pass_dir, exist_ok=True)
+    for kind, base_name in bases:
+        candidates = [
+            os.path.join(pass_dir, base_name + ".exr"),
+            os.path.join(COMPOSITOR_TMP, base_name + ".exr"),
+            os.path.join(bpy.app.tempdir, base_name + ".exr"),
+        ]
+        source = next((path for path in candidates if os.path.exists(path)), None)
+        if source is None:
+            print("PHOTARA_FORGE_WARN missing pass:", base_name, candidates)
+            continue
+        destination = os.path.join(pass_dir, kind + ".exr")
+        if os.path.abspath(source) != os.path.abspath(destination):
+            shutil.copy2(source, destination)
+
+
+def save_silhouette(path):
+    image = bpy.data.images.get("Render Result")
+    if image is None:
+        raise RuntimeError("Blender render result is unavailable")
+    image.save_render(path, scene=bpy.context.scene)
 
 
 def render_all():
@@ -191,15 +247,22 @@ def render_all():
 
     for name, camera in CAMERAS.items():
         scene.camera = bpy.data.objects[name]
-        configure_pass_output(os.path.join(OUTPUT_DIR, "passes", name))
-        scene.render.filepath = os.path.join(OUTPUT_DIR, "silhouette", name + ".png")
-        bpy.ops.render.render(write_still=True)
+        pass_dir = os.path.join(OUTPUT_DIR, "passes", name)
+        # Blender 5.3 derives the compositor output directory from the render
+        # filepath at node-group creation time.
+        scene.render.filepath = pass_dir + os.sep
+        moved = configure_pass_output(pass_dir, name)
+        bpy.ops.render.render(write_still=False)
+        collect_pass_files(pass_dir, moved)
+        save_silhouette(os.path.join(OUTPUT_DIR, "silhouette", name + ".png"))
 
     # Optional neutral shaded views using Workbench for fast visual inspection.
     assign_material(scene_objects, neutral_material)
-    scene.use_nodes = False
-    engines = bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items.keys()
-    if "BLENDER_WORKBENCH" in engines:
+    if hasattr(scene, "node_tree"):
+        scene.use_nodes = False
+    else:
+        scene.compositing_node_group = None
+    try:
         scene.render.engine = "BLENDER_WORKBENCH"
         scene.display.shading.light = "STUDIO"
         scene.display.shading.color_type = "MATERIAL"
@@ -212,6 +275,8 @@ def render_all():
             scene.camera = bpy.data.objects[name]
             scene.render.filepath = os.path.join(OUTPUT_DIR, "neutral", name + ".png")
             bpy.ops.render.render(write_still=True)
+    except Exception as exc:
+        print("PHOTARA_FORGE_WARN neutral render skipped:", exc)
 
 
 def main():

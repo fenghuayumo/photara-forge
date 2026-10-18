@@ -17,6 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+validation = ["OpenEXR>=3.1"]
 
 [project.scripts]
 photara-forge = "photara_forge.cli:main"

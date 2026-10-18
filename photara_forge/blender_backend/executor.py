@@ -61,7 +61,7 @@ def run_blender_script(
         raise BlenderNotFoundError(
             "Blender was not found. Set BLENDER_BIN or pass --blender <path>."
         )
-    script_path = Path(script_path)
+    script_path = Path(script_path).resolve()
     command = [
         executable,
         "--background",
@@ -80,8 +80,12 @@ def run_blender_script(
     if log_path is not None:
         Path(log_path).parent.mkdir(parents=True, exist_ok=True)
         Path(log_path).write_text(log, encoding="utf-8")
+    succeeded = (
+        completed.returncode == 0
+        and "PHOTARA_FORGE_BLENDER_DONE" in completed.stdout
+    )
     return {
-        "status": "completed" if completed.returncode == 0 else "failed",
+        "status": "completed" if succeeded else "failed",
         "returncode": completed.returncode,
         "blender": executable,
         "command": command,
