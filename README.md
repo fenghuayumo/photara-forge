@@ -60,6 +60,21 @@ photara-forge evaluate `
 # Controlled perturbation benchmark: does the metric notice known errors?
 photara-forge benchmark --out runs/sensitivity_benchmark --resolution 96
 
+# Optimize on named views only, then report generalization on held-out views
+photara-forge optimize `
+  --scene runs/mug_demo/final/final_scene.json `
+  --reference runs/mug_demo/reference/bundle.json `
+  --out runs/heldout_mug `
+  --held-out-views side `
+  --iterations 8 --max-candidates 6 --target-score 0.95 --patience 2 `
+  --surface-samples 2000
+
+# Camera-perturbation sensitivity benchmark (software renderer, no Blender)
+photara-forge camera-benchmark `
+  --out runs/camera_benchmark `
+  --resolution 96 `
+  --surface-samples 1200
+
 # Export OBJ assets + a generated Blender script
 photara-forge export-blender `
   --scene runs/mug_demo/final/final_scene.json `
@@ -73,6 +88,117 @@ photara-forge export-blender ... --run --blender "C:\Path\To\blender.exe"
 Blender is **not required** for the demo, evaluator, closed loop, or tests. The
 software renderer exists so geometric verification is reproducible on machines
 without Blender.
+
+## Held-out view validation
+
+`photara-forge optimize` splits the loaded reference views by **explicit
+held-out camera names**, runs the existing controller on the remaining
+optimization views only, and then reports both splits. The split preserves the
+bundle's view order and never mutates cameras, masks, or depth/normal maps.
+Unknown or duplicate names, an empty reference, an empty held-out set, or an
+empty optimization set are rejected before any artifact is written.
+
+Supported optimization scenes are the parameterized families built by
+`scene/geometry.py`:
+
+| semantic type | geometry |
+| --- | --- |
+| `lathe` | hollow or profiled surface of revolution |
+| `torus_arc` | swept circular-arc handle |
+| `tube`, `curve_sweep` | polyline/swept tube |
+| `box`, `cylinder`, `sphere` | primitive parts with structured transforms |
+
+Scenes containing `mesh` / `imported_mesh` parts are evaluable but rejected by
+`optimize`, because the current controller cannot repair their parameters. The
+scene's declared modifiable parameters and validation rules are checked before
+the run starts, including the current values of every bounded modifiable
+scalar: a value outside its declared `parameter_bounds` is rejected. The
+command also requires one shared Z-up world frame: `scene.units` must equal the
+reference bundle's `units`, `scene.up_axis` must be `Z`, and `bundle.world_up`
+must point along `[0, 0, 1]`. Mismatches are rejected before the output
+directory is created; geometry and cameras are never silently rescaled or
+reoriented.
+
+**Leakage guards.** The controller receives only the optimization views. It is
+never given a reference surface mesh, reference part meshes, held-out views, or
+held-out diagnostics, so held-out data cannot influence candidate selection,
+scores, or stopping. The four reports (initial/final × optimization/held-out)
+use identical view-only evaluator settings with `reference_surface_mesh=None`
+and `reference_part_meshes=None`. Cameras remain fixed.
+
+**Artifacts** in the new/empty `--out` directory:
+
+```text
+runs/heldout_mug/
+  initial/
+    scene.json
+    optimization/{report.json,renders/<view>/,diagnostics/<view>/}
+    held_out/{report.json,renders/<view>/,diagnostics/<view>/}
+  final/
+    optimization/{report.json,renders/<view>/,diagnostics/<view>/}
+    held_out/{report.json,renders/<view>/,diagnostics/<view>/}
+    scene/{scene.json,<part>.obj,<part>.ply,scene.obj}
+  versions/, candidates/, history.json, index.json, best.json,
+  controller_result.json
+  experiment.json
+  summary.md
+```
+
+`experiment.json` records the exact held-out and optimization view IDs, full
+configuration, metric version, raw before/after metrics for both splits,
+direction-aware improvements, and the generalization gap. It also records the
+validated units/world-up values and a self-contained camera snapshot for each
+split: every camera's full `to_dict()` fields plus its 3x3 `K` and 4x4
+world-to-camera matrix. The snapshots keep the fixed-camera report auditable
+even if the source bundle is later modified; they are report metadata only and
+are never passed to the controller (held-out cameras in particular never reach
+it).
+
+```text
+generalization_gap = optimization silhouette_iou_mean - held_out silhouette_iou_mean
+```
+
+For IoU/coverage metrics, improvement is `after - before`; for distances,
+errors, and mesh-defect counts it is `before - after` (positive is better).
+`mesh_connected_components` has no direction: multiple semantic parts may
+legitimately produce multiple components, so only the raw `delta`
+(`after - before`) is reported, with `direction`, `improvement`, and
+`relative_improvement` set to `null`. Missing metrics are stored as `null`,
+never as zero. A larger final gap means the optimization split improved without
+matching held-out improvement; it is a diagnostic, not proof of overfitting.
+
+The output directory must be new or empty. Existing runs, stale history, and
+input bundle/scene files are never overwritten.
+
+## Camera perturbation benchmark
+
+`photara-forge camera-benchmark` renders a fixed synthetic mug reference with
+three calibrated cameras, then evaluates the **same ground-truth mesh** through
+deep copies of the views with deliberately wrong cameras. Every case applies to
+all views:
+
+- calibrated baseline;
+- focal scaling ±10% (principal point fixed);
+- camera-centre translation ±15 mm along world X;
+- camera rotation ±4° about its local Y axis.
+
+Detection is deterministic and uses a meaningful threshold: a case is detected
+when the silhouette IoU drops by at least **0.005** or the normalized boundary
+p95 increases by at least **0.002** of the image diagonal. The baseline is
+rendered by the same deterministic software rasterizer and scores IoU 1.0.
+
+`camera_benchmark.json` contains raw 2D/2.5D metrics, baseline deltas, per-view
+details, detection results, thresholds, perturbation settings, and the actual
+camera intrinsics/extrinsics (3×3 `K`, rotation, translation, and the 4×4
+world-to-camera matrix) for every case. `camera_benchmark.csv` has one row per
+case plus a compact `cameras_json` column, and `summary.md` is a readable
+report.
+
+Original cameras and reference views are never mutated; each case works on
+deep copies. Blender is not used. This is a **camera-perturbation sensitivity
+benchmark**, not an LLM Baseline A/B/C experiment, and it makes no claims about
+LLM baselines. The synthetic fixture also does not validate real-image
+calibration or sensor noise.
 
 ## Verified with Blender 5.3
 
@@ -188,6 +314,13 @@ Artifacts: `reference/bundle.json`, `reference/points3D_filtered.ply`,
 - **Versioning** (`run_store.py`): accepted versions, rejected candidate
   reports, `best.json`, scene/report snapshots, meshes, render passes,
   diagnostics, and history.
+- **Held-out validation** (`reference/view_split.py`, `experiments.py`):
+  deterministic explicit-name split, leakage-guarded optimization, four
+  view-only split reports with renders/diagnostics, direction-aware
+  improvements, generalization gap, and audit metadata.
+- **Camera perturbation benchmark** (`experiments.py`): calibrated baseline,
+  ±focal, ±translation, and ±rotation cases on deep-copied views, deterministic
+  detection thresholds, JSON/CSV/summary artifacts, and camera immutability.
 - **Blender backend** (`blender_backend/`): exports world-space Z-up OBJ parts,
   generates a standalone `build_scene.py`, converts camera extrinsics to
   Blender's camera convention, preserves OBJ axes on import, renders
@@ -241,7 +374,12 @@ python -m pytest
 Current coverage includes camera conventions, geometry watertightness and
 parameter edits, silhouette/boundary/depth/normal/surface/mesh metrics,
 reproducibility, metric sensitivity to controlled perturbations, closed-loop
-improvement and version history, and Blender script generation.
+improvement and version history, Blender script generation, deterministic
+held-out splitting and error cases, world-frame agreement and initial
+parameter-bounds preflight, self-contained per-split camera snapshots,
+controller/report leakage isolation, end-to-end optimize artifacts and CLI
+integration, and camera-benchmark detection, determinism, and
+camera/reference immutability.
 
 ## Deliberately deferred
 
@@ -276,8 +414,8 @@ improvement and version history, and Blender script generation.
    curve sweep control points).
 2. Optionally use Blender render passes as the evaluation backend in CI,
    keeping the software path as a fast deterministic baseline.
-3. Add held-out views and a camera-perturbation test to quantify view
-   overfitting.
+3. Extend camera validation to real calibration datasets, per-view camera
+   uncertainty, and non-synthetic sensor noise.
 4. Plug in MoGe outputs with confidence weighting and visible-surface-only
    depth loss.
 5. Add appearance optimization after geometry gates stabilize.

@@ -49,6 +49,36 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--resolution", type=int, default=96)
     benchmark.add_argument("--surface-samples", type=int, default=1200)
 
+    optimize = subparsers.add_parser(
+        "optimize",
+        help="Optimize on selected views and validate on explicit held-out views",
+    )
+    optimize.add_argument("--scene", required=True, help="Parameterized scene JSON")
+    optimize.add_argument("--reference", required=True, help="Reference bundle JSON")
+    optimize.add_argument("--out", required=True, help="New empty run directory")
+    optimize.add_argument(
+        "--held-out-views",
+        nargs="+",
+        required=True,
+        metavar="NAME",
+        help="Reference view names excluded from optimization and scoring",
+    )
+    optimize.add_argument("--iterations", type=int, default=8)
+    optimize.add_argument("--max-candidates", type=int, default=6)
+    optimize.add_argument("--target-score", type=float, default=0.95)
+    optimize.add_argument("--patience", type=int, default=2)
+    optimize.add_argument("--surface-samples", type=int, default=2000)
+
+    camera_benchmark = subparsers.add_parser(
+        "camera-benchmark",
+        help="Check metric sensitivity to wrong camera intrinsics/extrinsics",
+    )
+    camera_benchmark.add_argument(
+        "--out", required=True, help="New empty output directory"
+    )
+    camera_benchmark.add_argument("--resolution", type=int, required=True)
+    camera_benchmark.add_argument("--surface-samples", type=int, default=1200)
+
     colmap_test = subparsers.add_parser(
         "colmap-test",
         help="Build a COLMAP reference bundle and validate a reconstructed mesh",
@@ -63,6 +93,47 @@ def build_parser() -> argparse.ArgumentParser:
     colmap_test.add_argument("--decimate-faces", type=int, default=120000)
     colmap_test.add_argument("--blender", default=None)
     colmap_test.add_argument("--no-run", action="store_true")
+
+    colmap_model = subparsers.add_parser(
+        "colmap-model",
+        help="Generate a visual-hull model from COLMAP poses/masks, then compare",
+    )
+    colmap_model.add_argument("--colmap", required=True)
+    colmap_model.add_argument("--images", required=True)
+    colmap_model.add_argument("--masks", required=True)
+    colmap_model.add_argument("--out", required=True)
+    colmap_model.add_argument("--views", type=int, default=76)
+    colmap_model.add_argument("--resolution", type=int, default=400)
+    colmap_model.add_argument("--voxel-resolution", type=int, default=128)
+    colmap_model.add_argument("--min-mask-views", type=int, default=5)
+    colmap_model.add_argument("--smoothing", type=int, default=2)
+    colmap_model.add_argument("--max-faces", type=int, default=150000)
+    colmap_model.add_argument(
+        "--dense-mesh",
+        default=None,
+        help="Optional dense mesh used only for post-hoc comparison",
+    )
+    colmap_model.add_argument("--blender", default=None)
+    colmap_model.add_argument("--no-run", action="store_true")
+
+    polygon_model = subparsers.add_parser(
+        "colmap-polygon-model",
+        help="Build a Blender polygon blockout from reference data",
+    )
+    polygon_model.add_argument("--colmap", required=True)
+    polygon_model.add_argument("--images", required=True)
+    polygon_model.add_argument("--masks", required=True)
+    polygon_model.add_argument("--out", required=True)
+    polygon_model.add_argument("--views", type=int, default=76)
+    polygon_model.add_argument("--resolution", type=int, default=400)
+    polygon_model.add_argument("--min-mask-views", type=int, default=5)
+    polygon_model.add_argument(
+        "--dense-mesh",
+        default=None,
+        help="Optional dense mesh used only for post-hoc comparison",
+    )
+    polygon_model.add_argument("--blender", default=None)
+    polygon_model.add_argument("--no-run", action="store_true")
     return parser
 
 
@@ -132,6 +203,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(json.dumps(result, indent=2))
         return 0
+    if args.command == "optimize":
+        from photara_forge.experiments import run_heldout_optimization
+
+        result = run_heldout_optimization(
+            args.scene,
+            args.reference,
+            args.out,
+            held_out_views=args.held_out_views,
+            iterations=args.iterations,
+            max_candidates=args.max_candidates,
+            target_score=args.target_score,
+            patience=args.patience,
+            surface_samples=args.surface_samples,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.command == "camera-benchmark":
+        from photara_forge.experiments import run_camera_benchmark
+
+        result = run_camera_benchmark(
+            args.out,
+            resolution=args.resolution,
+            surface_sample_count=args.surface_samples,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
     if args.command == "colmap-test":
         from photara_forge.colmap_pipeline import run_colmap_statue_test
 
@@ -144,6 +241,47 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_views=args.views,
             resolution=args.resolution,
             decimate_faces=args.decimate_faces,
+            blender_bin=args.blender,
+            run_blender=not args.no_run,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.command == "colmap-model":
+        from photara_forge.colmap_model_pipeline import (
+            run_colmap_visual_hull_test,
+        )
+
+        result = run_colmap_visual_hull_test(
+            colmap_dir=args.colmap,
+            images_dir=args.images,
+            masks_dir=args.masks,
+            out_dir=args.out,
+            max_views=args.views,
+            resolution=args.resolution,
+            voxel_resolution=args.voxel_resolution,
+            min_mask_views=args.min_mask_views,
+            smoothing_iterations=args.smoothing,
+            max_faces=args.max_faces,
+            dense_mesh_path=args.dense_mesh,
+            blender_bin=args.blender,
+            run_blender=not args.no_run,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.command == "colmap-polygon-model":
+        from photara_forge.colmap_polygon_pipeline import (
+            run_colmap_polygon_model_test,
+        )
+
+        result = run_colmap_polygon_model_test(
+            colmap_dir=args.colmap,
+            images_dir=args.images,
+            masks_dir=args.masks,
+            out_dir=args.out,
+            max_views=args.views,
+            resolution=args.resolution,
+            min_mask_views=args.min_mask_views,
+            dense_mesh_path=args.dense_mesh,
             blender_bin=args.blender,
             run_blender=not args.no_run,
         )
