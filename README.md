@@ -410,6 +410,59 @@ camera/reference immutability.
 
 ## Next steps
 
+### Editable quad loop fitting
+
+`fit-loops` provides an explicit editable cage → multi-view fit → topology/shape
+gates → quad delivery workflow. Start with `examples/loop_cage.json`; it is a
+simple ring cage example, **not** a statue template or an automatic RGB-to-topology
+model. Author separate semantic parts and rings for the intended object.
+
+```powershell
+photara-forge fit-loops --model examples/loop_cage.json `
+  --reference path/to/bundle.json --out runs/loop_fit `
+  --iterations 8 --max-candidates 200 --held-out-views side `
+  --run-blender --blender "C:\Path\To\blender.exe"
+```
+
+The reference must use the same world coordinates and explicit units as the
+cage. Ring `center` coordinates are world coordinates; `frame` columns specify
+two orthonormal section axes and a longitudinal axis. Centers must progress
+along that axis. `sides` is a multiple of four (at least eight); both ends use
+shared-vertex quad grid caps. Only scalar parameters listed in `bounds` are
+editable (`i.radius_x`, `i.radius_y`, `i.center_x/y/z`). `parameter_groups` moves
+several declared parameters together; all others remain protected.
+
+The optimizer keeps fixed topology/cameras, tests bounded local and grouped
+changes, regularizes ring smoothness, rejects topology defects or individual
+view/part IoU regressions, and retains accepted versions. Geometry is rasterized
+with the deterministic renderer, never RGB pixel difference. Reference bundle
+surface meshes are never loaded. Optional `--sparse-points` accepts an explicit
+finite Nx3 NPY and `--sparse-weight` adds a normalized nearest-vertex proxy loss;
+this is not surface Chamfer. Sparse provenance must be supplied correctly by the
+caller. Shared sparse priors are rejected in held-out mode to prevent leakage.
+
+Two independent gates are reported: topology (closed manifold edges, winding,
+degeneracy, corner angles, edge ratios, quad warp) and shape (each view IoU at
+least 0.93, available part IoUs at least 0.93, mean normalized boundary p95 at
+most 0.03 with default `FitConfig`). Improved but failing outputs remain
+`needs_refinement` and CLI exit code 1. Held-out metrics are post-hoc only and
+reported separately; they do not select or stop the optimizer.
+
+Outputs include editable `model.json`, accepted `versions/`, candidate
+`history.json`, before/after masks and overlays, `report.json` with input hashes
+and camera snapshots, and `base_cage.obj` with original quad faces. Evaluation
+triangles are never substituted for the delivery cage. `build_blend.py` builds
+the scene directly from quads; `--run-blender` also writes `editable_cage.blend`
+with disabled optional subdivision and one calibrated scene per camera.
+Without that flag only the reproducible Blender build script is produced.
+Output must be new/empty. Dense mesh comparison is absent from this workflow.
+
+Limitations: independent capped ring parts do not yet support branching/joined
+patch topology; arbitrary anatomical edge flow, inter-part intersections and
+self-intersections are not certified. RGB landmark/edge fitting is not yet
+implemented. This workflow is a tested foundation, not a claim that a complex
+statue has been reconstructed to production quality.
+
 1. Add more object families and geometry tools (extrude, boolean, bevel,
    curve sweep control points).
 2. Optionally use Blender render passes as the evaluation backend in CI,

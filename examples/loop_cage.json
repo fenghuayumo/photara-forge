@@ -1,0 +1,26 @@
+{
+  "units": "m",
+  "parts": [
+    {
+      "id": "body",
+      "sides": 16,
+      "rings": [
+        {"center": [0, 0, -0.3], "radii": [0.28, 0.2]},
+        {"center": [0, 0, -0.15], "radii": [0.28, 0.2]},
+        {"center": [0, 0, 0], "radii": [0.28, 0.2]},
+        {"center": [0, 0, 0.15], "radii": [0.28, 0.2]},
+        {"center": [0, 0, 0.3], "radii": [0.28, 0.2]}
+      ],
+      "bounds": {
+        "0.radius_x": [0.15, 0.35],
+        "1.radius_x": [0.15, 0.35],
+        "2.radius_x": [0.15, 0.35],
+        "3.radius_x": [0.15, 0.35],
+        "4.radius_x": [0.15, 0.35]
+      },
+      "parameter_groups": {
+        "width": ["0.radius_x", "1.radius_x", "2.radius_x", "3.radius_x", "4.radius_x"]
+      }
+    }
+  ]
+}

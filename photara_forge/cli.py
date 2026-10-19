@@ -134,12 +134,34 @@ def build_parser() -> argparse.ArgumentParser:
     )
     polygon_model.add_argument("--blender", default=None)
     polygon_model.add_argument("--no-run", action="store_true")
+    loops = subparsers.add_parser("fit-loops", help="Fit editable quad ring cages to fixed reference views")
+    loops.add_argument("--model", required=True)
+    loops.add_argument("--reference", required=True)
+    loops.add_argument("--out", required=True)
+    loops.add_argument("--iterations", type=int, default=8)
+    loops.add_argument("--max-candidates", type=int, default=200)
+    loops.add_argument("--held-out-views", nargs="*", default=[])
+    loops.add_argument("--sparse-points", help="Explicit sparse Nx3 NPY, never a dense surface")
+    loops.add_argument("--sparse-weight", type=float, default=0.0)
+    loops.add_argument("--run-blender", action="store_true")
+    loops.add_argument("--blender", default=None)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "fit-loops":
+        from photara_forge.modeling.loop_fit import FitConfig, fit_loops
+        result = fit_loops(args.model, args.reference, args.out,
+                           config=FitConfig(iterations=args.iterations, max_candidates=args.max_candidates,
+                                            sparse_weight=args.sparse_weight),
+                           held_out=args.held_out_views, sparse_path=args.sparse_points,
+                           run_blender=args.run_blender, blender_bin=args.blender)
+        print(json.dumps({"status": result["status"], "accepted": result["accepted"],
+                          "initial_iou": result["initial"]["iou_mean"], "final_iou": result["final"]["iou_mean"],
+                          "report": str(Path(args.out)/"report.json")}, indent=2))
+        return 0 if result["status"] == "passed" else 1
     if args.command == "demo":
         from photara_forge.pipeline import run_mug_demo
 
