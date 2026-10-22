@@ -13,6 +13,8 @@ dependencies = [
   "opencv-python-headless>=4.8",
   "scipy>=1.10",
   "trimesh>=4.0",
+  "Pillow>=10.0",
+  "rtree>=1.2",
 ]
 
 [project.optional-dependencies]
