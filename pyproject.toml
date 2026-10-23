@@ -31,3 +31,6 @@ include = ["photara_forge*"]
 testpaths = ["tests"]
 addopts = "-q"
 
+
+[tool.setuptools.package-data]
+photara_forge = ["skills/modeling/*.md"]

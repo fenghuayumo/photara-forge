@@ -533,7 +533,7 @@ process exit must produce a JSON response at RESPONSE_JSON:
 ```
 
 Parameter names/values above are illustrative: use the request's actual scene,
-modifiable parameters and bounds. Only 1–8 finite bounded scalar changes are
+modifiable parameters and bounds. In scalar mode, 1–8 finite bounded scalar changes are
 allowed per candidate, applied atomically to a clone. Protected parameters,
 unknown operations and generated Python are rejected. To finish, return
 `done: true` and an empty actions list after reviewing the current model.
@@ -550,8 +550,91 @@ Final deliverables include final_scene.json, final_report.json, final_views/
 and visual_result.json. The engine uses deterministic software shaded views;
 Blender export is available through the existing export-blender command.
 
-This version refines an existing parameterized model. It does not autonomously
-create parts, change topology, or automatically certify inter-part attachment.
+The loop starts from an existing parameterized model and can add or replace
+parameterized parts through construction plans. It does not automatically
+certify inter-part attachment.
 Non-reference inspection views provide plausibility evidence, not ground truth.
 A visual improvement with no measurable reference-score improvement currently
 remains rejected: numerical rollback gates are deliberately retained.
+
+## Visual proposal inner search and audit evidence
+
+`visual-align` now runs a deterministic local backtracking search for each
+visual proposal (`--search-budget 5`, range 1..16). It evaluates the requested
+parameter step and successively halves it, always starting from the same best
+scene. The best candidate must pass the existing mesh and metric-regression
+gates. Invalid or failing candidates are recorded in `round_*/search.json`.
+Duplicate actions on the same parameter are rejected. Set the budget to 1 to
+evaluate just the original proposal.
+
+Before committing a winner, the loop saves and reloads its scene, rebuilds the
+geometry, and repeats evaluation and acceptance checks. This verifies recipe
+replay through the existing evaluator; it is not an independent renderer check.
+The last edit still requires a subsequent visual review before the run passes.
+Observation packets include image SHA-256, foreground pixel count, and a frame
+edge contact flag. Cameras stay fixed, so framing changes cannot conceal shape
+regressions; edge contact is diagnostic rather than proof of clipping.
+
+Mesh reports now retain each connected shell's signed volume and winding
+consistency, plus loose vertex and empty-part counts. Inconsistent winding,
+loose vertices and empty geometry fail hard gates. Signed volumes are evidence,
+not automatic outward-normal certification: nested cavity shells can legitimately
+have negative orientation. Self intersections and assembly attachment are not
+certified by these additions.
+
+These mechanisms were inspired by the public DSH Blender projects:
+[plugin](https://github.com/sixtysevenlf/dsh-blender-plugin) and
+[modeling workflow](https://github.com/sixtysevenlf/dsh-skill-blender-modeling).
+The implementation uses Photara Forge's scene graph, renderer and controller;
+it introduces no DSH runtime dependency and copies no upstream source code.
+
+## Skill-guided construction plans
+
+Every `visual-align` request now includes `modeling_skill`: the bundled
+`photara_forge/skills/modeling/SKILL.md`, its SHA-256, family catalog, operation
+contract and response format. `modeling_skill.json` saves that exact context for
+replay/audit. The external vision backend must forward this context and images
+to its model; loading instructions alone does not guarantee model compliance.
+The skill guides representation choice, proportions-first modeling, reference
+evidence and uncertainty. It does not install DSH or execute arbitrary code.
+
+Existing bounded scalar `actions` remain supported with backtracking. For
+construction the backend can instead return:
+
+```json
+{
+  "diagnosis": "Reference front view shows a missing curved connection",
+  "done": false,
+  "plan": {
+    "stage": "parts_and_connections",
+    "rationale": "Add the visible bent tube as a semantic part",
+    "evidence": ["front: connection visible beside body"]
+  },
+  "operations": [{
+    "operation": "add_part",
+    "part": {
+      "id": "connection",
+      "semantic_type": "tube",
+      "parameters": {"path": [[0,0,0],[0,0,0.08],[0.03,0,0.1]], "radius": 0.004}
+    }
+  }]
+}
+```
+
+Operations are `add_part`, `replace_part` (part_id, semantic_type, parameters),
+and `set_parameter` (part_id, parameter, value). Plans execute atomically on a
+clone. Replacement preserves the stable ID, transform, constraints and editing
+policy; replacement parameters must remain compatible with existing editable
+keys and bounds. Parts with protected parameters or IDs listed in scene
+`metadata.protected_parts` cannot be replaced. New parts receive no scalar edit
+permissions; subsequent shape revisions use replacement plans. Family-specific
+parameter allowlists exclude imported paths and code. Finite values, resolution,
+point counts, part counts and resulting face counts are bounded.
+
+Supported construction families are box, cylinder, sphere, lathe (including
+explicit radius/Z profiles), torus_arc, tube and curve_sweep (explicit XYZ paths).
+This expands the agent action space to creating parts and changing a part's
+representation using existing builders. It does not add Boolean operations,
+arbitrary mesh sculpting, or independently certify attachment. Each construction
+plan is one candidate, subject to existing mesh/regression gates and serialized
+replay verification. Scalar backtracking does not interpolate topology plans.

@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     visual.add_argument("--reference", required=True)
     visual.add_argument("--out", required=True)
     visual.add_argument("--vision-command", required=True, help="JSON argv array; receives request and response file paths")
+    visual.add_argument("--search-budget", type=int, default=5, help="Local backtracking candidates per visual proposal (1..16)")
     visual.add_argument("--rounds", type=int, default=6)
     visual.add_argument("--resolution", type=int, default=192)
 
@@ -184,7 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "visual-align":
         from photara_forge.agent.visual_loop import run_visual_alignment
         result = run_visual_alignment(args.scene, args.reference, args.out,
-            command=json.loads(args.vision_command), rounds=args.rounds, resolution=args.resolution)
+            command=json.loads(args.vision_command), rounds=args.rounds, resolution=args.resolution, search_budget=args.search_budget)
         print(json.dumps(result, indent=2))
         return 0 if result["status"] == "passed" else 1
     if args.command == "prepare-photo":

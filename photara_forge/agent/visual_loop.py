@@ -6,6 +6,7 @@ arbitrary generated Python is executed by the geometry engine.
 """
 from __future__ import annotations
 import json
+import hashlib
 from pathlib import Path
 import subprocess
 import numpy as np
@@ -45,7 +46,10 @@ def observation(scene, reference, directory, cameras=None, resolution=192):
             path=directory/f'{group}_{index}.png'
             Image.fromarray(rgb).save(path)
             entry={'kind':group,'view':name,'render':str(path.resolve()),'camera':camera.to_dict(),
-                   'has_reference_truth':group=='reference'}
+                   'has_reference_truth':group=='reference',
+                   'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
+                   'foreground_pixels':int(render.mask.sum()),
+                   'touches_frame':bool(render.mask[0].any() or render.mask[-1].any() or render.mask[:,0].any() or render.mask[:,-1].any())}
             if group=='reference':
                 view=reference[name]
                 target=directory/f'target_{index}.png'
@@ -77,11 +81,13 @@ def apply_actions(scene, actions):
 
 
 def run_visual_alignment(scene_path, reference_path, out_dir, *, command=None, rounds=6,
-                         resolution=192, review=None, timeout=180):
+                         resolution=192, review=None, timeout=180, search_budget=5):
     if type(rounds) is not int or rounds<1 or not 32<=resolution<=1024:
         raise ValueError('invalid iteration budget or inspection resolution')
     if review is None and (not isinstance(command,list) or not command or not all(isinstance(v,str) for v in command)):
         raise ValueError('a vision command argv list is required')
+    if type(search_budget) is not int or not 1<=search_budget<=16:
+        raise ValueError('search budget must be an integer in 1..16')
     out=Path(out_dir).resolve()
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ValueError('output must be new or empty')
@@ -94,14 +100,17 @@ def run_visual_alignment(scene_path, reference_path, out_dir, *, command=None, r
     best=controller._evaluate(scene).report
     score=score_report(best)
     if not np.isfinite(score): raise ValueError('nonfinite initial score')
+    from photara_forge.agent.modeling_skill import modeling_context
+    skill=modeling_context()
+    write_json(out/'modeling_skill.json',skill)
     history=[]; cameras=None; stop='round_budget'; approved=False
     for iteration in range(rounds):
         directory=out/f'round_{iteration:03d}'; directory.mkdir(parents=True)
         scene.save(directory/'scene.json'); best.save(directory/'report.json')
         images,cameras=observation(scene,data,directory/'before',cameras,resolution)
         request={'phase':['proportions','parts_and_connections','detail'][min(2,iteration*3//rounds)],
-            'scene':scene.to_dict(),'metrics':best.to_dict(),'images':images,'history':history,
-            'instructions':'Inspect every image. Compare reference views to actual references; inspection-only views assess plausibility, not reconstruction truth. Diagnose volume, connections, symmetry and shape. Return JSON only: diagnosis:string, done:bool, actions:[{part_id,parameter,value}]. Use only declared bounded editable scalars. No code. done is permitted only after inspecting all views.'}
+            'modeling_skill':skill,'scene':scene.to_dict(),'metrics':best.to_dict(),'images':images,'history':history,
+            'instructions':'Inspect every image. Compare reference views to actual references; inspection-only views assess plausibility, not reconstruction truth. Diagnose volume, connections, symmetry and shape. Return JSON following modeling_skill.response and its operation catalog. Use bounded scalar actions or an atomic modeling plan. No code. done is permitted only after inspecting all views.'}
         request_path=directory/'request.json'; response_path=directory/'response.json'
         write_json(request_path,request)
         try:
@@ -116,20 +125,52 @@ def run_visual_alignment(scene_path, reference_path, out_dir, *, command=None, r
                 raise ValueError('invalid visual diagnosis response')
             write_json(response_path,response)
             if response['done']:
-                if response.get('actions'): raise ValueError('done response must have no actions')
+                if response.get('actions') or response.get('operations'): raise ValueError('done response must have no modifications')
                 approved=True; stop='visual_review_done'; break
-            candidate=apply_actions(scene,response.get('actions'))
-            outcome=controller._evaluate(candidate)
-            candidate_score=score_report(outcome.report)
-            accepted,reason=controller._judge(best,outcome.report,controller._hard_violations(candidate,outcome.report),score,candidate_score)
-            outcome.report.save(directory/'candidate_report.json')
-            candidate.save(directory/'candidate_scene.json')
-            observation(candidate,data,directory/'candidate_views',cameras,resolution)
-            record={'round':iteration,'accepted':accepted,'reason':reason,'diagnosis':response['diagnosis'],
-                    'actions':response['actions'],'score_before':score,'score_after':candidate_score}
-            if accepted:
+            from photara_forge.agent.local_search import search_actions
+            if response.get('operations') is not None:
+                if response.get('actions'):
+                    raise ValueError('choose actions or operations, not both')
+                plan=response.get('plan')
+                if (not isinstance(plan,dict) or plan.get('stage') not in {'proportions','parts_and_connections','detail'}
+                    or not isinstance(plan.get('rationale'),str) or not plan['rationale'].strip()
+                    or not isinstance(plan.get('evidence'),list) or not plan['evidence']
+                    or not all(isinstance(e,str) and e.strip() for e in plan['evidence'])):
+                    raise ValueError('modeling operations require stage, rationale and evidence')
+                from photara_forge.agent.construction import apply_modeling_operations
+                candidate=apply_modeling_operations(scene,response['operations'])
+                outcome=controller._evaluate(candidate)
+                candidate_score=score_report(outcome.report)
+                eligible,reason=controller._judge(best,outcome.report,
+                    controller._hard_violations(candidate,outcome.report),score,candidate_score)
+                winner=dict(scene=candidate,outcome=outcome,score=candidate_score,
+                    actions=response['operations'],reason=reason) if eligible else None
+                receipt={'kind':'modeling_plan','plan':plan,'operations':response['operations'],
+                         'eligible':eligible,'reason':reason,
+                         'score':float(candidate_score) if np.isfinite(candidate_score) else None}
+            else:
+                winner,receipt=search_actions(scene,response.get('actions'),controller,best,budget=search_budget)
+            write_json(directory/'search.json',receipt)
+            record={'round':iteration,'accepted':winner is not None,
+                    'reason':winner['reason'] if winner else 'no eligible local candidate',
+                    'diagnosis':response['diagnosis'],'proposed_actions':response.get('operations',response.get('actions')),
+                    'actions':winner['actions'] if winner else [],
+                    'score_before':score,'score_after':winner['score'] if winner else score}
+            if winner:
+                candidate=winner['scene']
                 candidate.version=scene.version+1; candidate.parent_version=scene.version
-                scene,best,score=candidate,outcome.report,candidate_score
+                # Rebuild and re-evaluate the serialized winner before committing it.
+                candidate.save(directory/'candidate_scene.json')
+                rebuilt=SceneGraph.load(directory/'candidate_scene.json')
+                verified=controller._evaluate(rebuilt)
+                verified_score=score_report(verified.report)
+                valid,reason=controller._judge(best,verified.report,
+                    controller._hard_violations(rebuilt,verified.report),score,verified_score)
+                if not valid or not np.isclose(verified_score,winner['score'],rtol=0,atol=1e-10):
+                    raise ValueError('local winner failed replay verification: '+reason)
+                verified.report.save(directory/'candidate_report.json')
+                observation(rebuilt,data,directory/'candidate_views',cameras,resolution)
+                scene,best,score=rebuilt,verified.report,verified_score
         except Exception as exc:
             record={'round':iteration,'accepted':False,'reason':f'{type(exc).__name__}: {exc}'}
         history.append(record); write_json(directory/'decision.json',record)
@@ -139,8 +180,8 @@ def run_visual_alignment(scene_path, reference_path, out_dir, *, command=None, r
     acceptance=controller._acceptance(scene,best)
     result={'status':'passed' if approved and acceptance['passed'] else 'needs_review',
             'stop_reason':stop,'visual_approved':approved,'acceptance':acceptance,
-            'history':history,'score':score,'final_scene':str(out/'final_scene.json'),'images':images,
-            'limitations':['Fixed topology and existing bounded scalar parameters only.',
+            'search_budget':search_budget,'history':history,'score':score,'final_scene':str(out/'final_scene.json'),'images':images,
+            'limitations':['Parameterized construction only; no arbitrary mesh editing or Boolean backend.',
                            'Inspection views without references assess plausibility only.',
                            'Final edits need a subsequent visual review before passing.']}
     write_json(out/'visual_result.json',result)
