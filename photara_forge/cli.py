@@ -14,6 +14,28 @@ def build_parser() -> argparse.ArgumentParser:
         description="Reference-conditioned geometry verification for Blender agents",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+    photo = subparsers.add_parser("prepare-photo", help="Generate SAM 3 / MoGe-3 reference bundle")
+    photo.add_argument("--image", required=True)
+    photo.add_argument("--out", required=True)
+    photo.add_argument("--prompt", required=True)
+    photo.add_argument("--moge-checkpoint", required=True)
+    photo.add_argument("--sam-checkpoint")
+    photo.add_argument("--device", default="cuda")
+    photo.add_argument("--part-prompts", default="{}", help="JSON mapping scene part IDs to text prompts")
+    photo.add_argument("--instance-index", type=int)
+    photo.add_argument("--threshold", type=float, default=0.5)
+    photo.add_argument("--max-side", type=int, default=1024)
+    photo.add_argument("--resolution-level", type=int, default=9)
+    photo.add_argument("--refine-steps", type=int, default=3)
+    photo.add_argument("--fov-x", type=float)
+    photo.add_argument("--scale-anchor", nargs=4, type=float)
+    photo.add_argument("--known-distance-m", type=float)
+    photo.add_argument("--inference-python", help="Python executable in a model-compatible environment")
+    align = subparsers.add_parser("align-reference", help="Align parameterized scene to a reference bundle")
+    align.add_argument("--scene", required=True)
+    align.add_argument("--reference", required=True)
+    align.add_argument("--out", required=True)
+    align.add_argument("--iterations", type=int, default=12)
 
     demo = subparsers.add_parser("demo", help="Run the synthetic closed-loop mug demo")
     demo.add_argument("--out", default="runs/mug_demo", help="Run output directory")
@@ -151,6 +173,18 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "prepare-photo":
+        from photara_forge.reference.photo import prepare_photo_reference
+        options = vars(args).copy()
+        options.pop("command")
+        image, out = options.pop("image"), options.pop("out")
+        options["part_prompts"] = json.loads(options["part_prompts"])
+        print(json.dumps(prepare_photo_reference(image, out, **options), indent=2))
+        return 0
+    if args.command == "align-reference":
+        from photara_forge.pipeline import align_reference
+        print(json.dumps(align_reference(args.scene, args.reference, args.out, iterations=args.iterations), indent=2))
+        return 0
     if args.command == "fit-loops":
         from photara_forge.modeling.loop_fit import FitConfig, fit_loops
         result = fit_loops(args.model, args.reference, args.out,

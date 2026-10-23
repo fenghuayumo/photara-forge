@@ -246,6 +246,13 @@ def render_all():
     bpy.context.view_layer.use_pass_normal = True
 
     for name, camera in CAMERAS.items():
+        scene.render.resolution_x = int(camera["width"])
+        scene.render.resolution_y = int(camera["height"])
+        scene.render.pixel_aspect_x = 1.0
+        scene.render.pixel_aspect_y = camera["fx"] / camera["fy"]
+        camera_data = bpy.data.objects[name].data
+        camera_data.shift_x = ((camera["width"] - 1) / 2.0 - camera["cx"]) / camera["width"]
+        camera_data.shift_y = (camera["cy"] - (camera["height"] - 1) / 2.0) * (camera["fx"] / camera["fy"]) / camera["width"]
         scene.camera = bpy.data.objects[name]
         pass_dir = os.path.join(OUTPUT_DIR, "passes", name)
         # Blender 5.3 derives the compositor output directory from the render
@@ -272,6 +279,10 @@ def render_all():
             scene.world = bpy.data.worlds.new("World")
         scene.world.color = (0.05, 0.05, 0.05)
         for name in CAMERAS:
+            camera = CAMERAS[name]
+            scene.render.resolution_x = int(camera["width"])
+            scene.render.resolution_y = int(camera["height"])
+            scene.render.pixel_aspect_y = camera["fx"] / camera["fy"]
             scene.camera = bpy.data.objects[name]
             scene.render.filepath = os.path.join(OUTPUT_DIR, "neutral", name + ".png")
             bpy.ops.render.render(write_still=True)

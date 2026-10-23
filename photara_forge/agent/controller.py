@@ -159,7 +159,15 @@ class GeometryAgentController:
                     self.store.record_candidate(record)
                     continue
 
-                outcome = self._evaluate(candidate)
+                try:
+                    outcome = self._evaluate(candidate)
+                except Exception as exc:
+                    record = self._candidate_record(
+                        candidate_id, proposal, best_report, None, best_version,
+                        decision="rejected", reason=f"candidate evaluation failed: {exc}",
+                    )
+                    self.store.record_candidate(record)
+                    continue
                 candidate_score = score_report(outcome.report)
                 violations = self._hard_violations(candidate, outcome.report)
                 eligible, reason = self._judge(

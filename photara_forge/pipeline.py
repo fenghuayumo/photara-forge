@@ -250,3 +250,24 @@ def _json_dumps(value: Any) -> str:
         return item
 
     return json.dumps(convert(value), indent=2)
+
+def align_reference(scene_path, reference_path, out_dir, *, iterations=12):
+    """Single-view or multi-view alignment in the bundle's explicit world frame."""
+    from photara_forge.reference.bundle import ReferenceBundle
+    from photara_forge.experiments import _validate_parameterized_scene, _validate_scene_reference_frame
+    out = Path(out_dir).resolve()
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise ValueError('output must be a new or empty directory')
+    if type(iterations) is not int or iterations < 0:
+        raise ValueError('iterations must be a nonnegative integer')
+    scene = SceneGraph.load(scene_path)
+    bundle = ReferenceBundle.load(reference_path)
+    _validate_parameterized_scene(scene)
+    _validate_scene_reference_frame(scene, bundle)
+    data = bundle.load_data(Path(reference_path).parent)
+    result = GeometryAgentController(scene, data, run_dir=out,
+        config=ControllerConfig(max_iterations=iterations),
+        reference_source=str(bundle.metadata.get('source', 'unknown'))).run()
+    artifacts = _export_final(out, result.best_scene, result.best_report, result.to_dict())
+    return {**result.to_dict(), 'artifacts': artifacts,
+            'limitation': 'Single-view priors do not certify hidden geometry; initial scene must use the reference world frame.'}

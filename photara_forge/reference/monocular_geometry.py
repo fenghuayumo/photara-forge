@@ -24,6 +24,8 @@ class MonocularGeometry:
     model_version: str = "unknown"
     scale_is_metric: bool = False
     metadata: dict | None = None
+    normal: np.ndarray | None = None
+    intrinsics: np.ndarray | None = None
 
 
 class MonocularGeometryBackend(Protocol):

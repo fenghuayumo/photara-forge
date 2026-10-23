@@ -28,6 +28,8 @@ class ReferenceView:
     part_mask_paths: dict[str, str] = field(default_factory=dict)
     source: str = "unknown"
     metadata: dict[str, Any] = field(default_factory=dict)
+    points_camera_path: str | None = None
+    geometry_valid_path: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -40,6 +42,8 @@ class ReferenceView:
             "part_mask_paths": dict(self.part_mask_paths),
             "source": self.source,
             "metadata": dict(self.metadata),
+            "points_camera_path": self.points_camera_path,
+            "geometry_valid_path": self.geometry_valid_path,
         }
 
     @classmethod
@@ -54,6 +58,8 @@ class ReferenceView:
             part_mask_paths=dict(data.get("part_mask_paths", {})),
             source=str(data.get("source", "unknown")),
             metadata=dict(data.get("metadata", {})),
+            points_camera_path=data.get("points_camera_path"),
+            geometry_valid_path=data.get("geometry_valid_path"),
         )
 
 
@@ -139,6 +145,8 @@ class LoadedViewData:
     part_masks: dict[str, np.ndarray] = field(default_factory=dict)
     rgb: np.ndarray | None = None
     source: str = "unknown"
+    points_camera: np.ndarray | None = None
+    geometry_valid: np.ndarray | None = None
 
     @classmethod
     def from_view(cls, root: Path, view: ReferenceView) -> "LoadedViewData":
@@ -154,12 +162,26 @@ class LoadedViewData:
         depth = _load_float_map(path_of(view.depth_path))
         normal = _load_float_map(path_of(view.normal_path))
         confidence = _load_float_map(path_of(view.confidence_path))
+        points = _load_float_map(path_of(view.points_camera_path))
+        geometry_valid = _load_float_map(path_of(view.geometry_valid_path))
         if depth is not None and depth.shape != mask.shape:
             raise ValueError(f"depth for {view.camera.name} has shape {depth.shape}")
         if normal is not None and normal.shape[:2] != mask.shape:
             raise ValueError(f"normal for {view.camera.name} has shape {normal.shape}")
         if confidence is not None and confidence.shape != mask.shape:
             raise ValueError(f"confidence for {view.camera.name} has shape {confidence.shape}")
+        if points is not None and points.shape != (*mask.shape, 3):
+            raise ValueError("point map must have shape H,W,3")
+        if geometry_valid is not None:
+            if geometry_valid.shape != mask.shape:
+                raise ValueError("geometry valid mask must have shape H,W")
+            geometry_valid = geometry_valid.astype(bool)
+            if depth is not None:
+                depth = np.where(geometry_valid, depth, np.inf)
+            if normal is not None:
+                normal = np.where(geometry_valid[..., None], normal, 0)
+            if points is not None:
+                points = np.where(geometry_valid[..., None], points, np.inf)
 
         part_masks: dict[str, np.ndarray] = {}
         for part_id, relative in view.part_mask_paths.items():
@@ -181,6 +203,8 @@ class LoadedViewData:
             part_masks=part_masks,
             rgb=rgb,
             source=view.source,
+            points_camera=points,
+            geometry_valid=geometry_valid,
         )
 
 
@@ -197,5 +221,5 @@ def _load_float_map(path: Path | None) -> np.ndarray | None:
     if path is None:
         return None
     if path.suffix.lower() == ".npy":
-        return np.load(path)
+        return np.load(path, allow_pickle=False)
     raise ValueError(f"unsupported float map format (use .npy): {path}")

@@ -472,3 +472,39 @@ statue has been reconstructed to production quality.
 4. Plug in MoGe outputs with confidence weighting and visible-surface-only
    depth loss.
 5. Add appearance optimization after geometry gates stabilize.
+
+## SAM 3 and MoGe-3 photo references
+
+Install the official model packages in a compatible inference environment:
+https://github.com/facebookresearch/sam3 and https://github.com/microsoft/MoGe.
+SAM checkpoint access may require accepting Meta's model terms and authenticating
+with Hugging Face. Model weights are not bundled. MoGe-3 uses FlexGEMM/Triton;
+use an environment supported by those packages (Linux/CUDA recommended).
+Install this project in that environment too. Core evaluation needs neither model.
+An alternate Python executable can be supplied with `--inference-python`.
+
+```powershell
+photara-forge prepare-photo --image photo.jpg --prompt "dropper" --moge-checkpoint Ruicheng/moge-3-vitl --out runs/photo_reference
+photara-forge align-reference --scene initial_scene.json --reference runs/photo_reference/bundle.json --out runs/photo_alignment
+photara-forge export-blender --scene runs/photo_alignment/final/final_scene.json --reference runs/photo_reference/bundle.json --out runs/photo_blender --run
+```
+
+Optional `--part-prompts` takes a JSON mapping of scene part IDs to SAM text
+prompts. The highest-scoring target instance is selected unless
+`--instance-index` is supplied. Part masks are restricted to that target.
+`--scale-anchor x1 y1 x2 y2 --known-distance-m 0.25` calibrates scale using
+EXIF-oriented original-image pixel coordinates. Otherwise scale is the model's
+metric prediction, not a measurement.
+
+The bundle stores target segmentation separately from geometry validity,
+masked depth/normal/point maps, visible world-space points, dimensions and
+provenance. There is no fabricated pixel confidence. Dimensions describe only
+the predicted visible surface. World +Z is image-up, +X image-right and +Y
+camera-forward; the visible cloud is centred horizontally and its minimum Z
+is zero. This chosen frame is not an estimated object pose or ground plane.
+Author the initial parameterized scene in this frame using perception.json's
+bounds. Hidden surfaces and transparent materials require additional priors.
+Learned-reference ranking includes depth, normals and visible point residuals;
+legacy synthetic scoring remains unchanged. Single-view alignment is not a
+held-out validation experiment. The Blender backend remains a final export and
+validation stage rather than a per-candidate editing backend.

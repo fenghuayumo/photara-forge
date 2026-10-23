@@ -25,6 +25,7 @@ from photara_forge.evaluator.visualize import (
     mask_overlay,
     normal_error_heatmap,
 )
+from photara_forge.evaluator.visible_geometry import visible_geometry_metrics
 from photara_forge.reference.bundle import LoadedViewData
 from photara_forge.reference.image_analyzer import mask_stats
 from photara_forge.renderer.software import RenderResult, render_meshes
@@ -139,6 +140,7 @@ def evaluate_scene(
         )
 
         part_details: dict[str, Any] = {}
+        visible_geometry = visible_geometry_metrics(view, render)
         for part_id in scene.parts:
             reference_part_mask = view.part_masks.get(part_id)
             if reference_part_mask is None:
@@ -175,6 +177,7 @@ def evaluate_scene(
             "depth": depth,
             "normal": normal,
             "parts": part_details,
+            "visible_geometry": visible_geometry,
         }
         per_view.append(view_record)
         if view.depth is None:
@@ -256,6 +259,10 @@ def evaluate_scene(
     metrics["normal_angular_error_p95"] = _mean(
         [item["p95_degrees"] for item in normal_values]
     )
+    visible_values = [item["visible_geometry"] for item in per_view if item["visible_geometry"] is not None]
+    metrics["visible_point_distance"] = _mean([item["distance_mean"] for item in visible_values if item["distance_mean"] is not None])
+    metrics["visible_point_distance_normalized"] = _mean([item["distance_normalized"] for item in visible_values if item["distance_normalized"] is not None])
+    metrics["geometry_overlap_fraction"] = _mean([item["overlap_fraction"] for item in visible_values])
     part_means = {
         part_id: _mean(values)
         for part_id, values in part_ious.items()
@@ -342,6 +349,12 @@ def evaluate_scene(
             "surface_sample_count": surface_sample_count,
             "surface_seed": surface_seed,
             "voxel_iou_requested": include_voxel_iou,
+            "geometry_prior_objective": any(view.source == "monocular" for view in reference.values()),
+            "geometry_prior_expected": {
+                "depth": any(view.depth is not None for view in reference.values()),
+                "normal": any(view.normal is not None for view in reference.values()),
+                "points": any(view.points_camera is not None for view in reference.values()),
+            },
         },
     )
     return EvaluationOutcome(report=report, renders=renders, overlays=overlays)
@@ -365,7 +378,27 @@ def score_report(report: EvaluationReport) -> float:
         part = silhouette
     boundary_term = 1.0 if boundary is None else max(0.0, 1.0 - min(boundary / 0.05, 1.0))
     mesh_penalty = 0.0 if metrics.get("mesh_all_watertight") else 0.25
-    return float(0.5 * silhouette + 0.25 * part + 0.25 * boundary_term - mesh_penalty)
+    shape_score = 0.5 * silhouette + 0.25 * part + 0.25 * boundary_term
+    if not report.metadata.get("geometry_prior_objective"):
+        return float(shape_score - mesh_penalty)
+    # Keep legacy synthetic benchmarks unchanged. Learned references use soft
+    # geometry terms with fixed weights: disappearing overlap never earns a
+    # perfect score by turning an unavailable metric into a reward.
+    total, weight = 0.6 * shape_score, 0.6
+    expected = report.metadata.get("geometry_prior_expected", {})
+    for key, metric, limit, term_weight in (
+        ("depth", "depth_mae_normalized", 0.1, 0.1),
+        ("normal", "normal_angular_error", 60., 0.1),
+        ("points", "visible_point_distance_normalized", 0.25, 0.2),
+    ):
+        if expected.get(key):
+            value = metrics.get(metric)
+            term = max(0., 1.-float(value)/limit) if value is not None and np.isfinite(value) else 0.
+            if key == "points":
+                term *= metrics.get("geometry_overlap_fraction") or 0.
+            total += term_weight * term
+            weight += term_weight
+    return float(total / weight - mesh_penalty)
 
 
 def _build_part_records(
