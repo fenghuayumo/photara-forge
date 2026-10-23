@@ -38,6 +38,11 @@ class ControllerConfig:
     max_normal_error_regression: float = 3.0
     surface_sample_count: int = 2000
     capture: bool = True
+    min_view_iou: float = 0.90
+    max_final_depth_error: float = 0.02
+    max_final_normal_error: float = 15.0
+    max_final_point_error: float = 0.05
+    min_geometry_overlap: float = 0.90
 
 
 @dataclass
@@ -51,8 +56,11 @@ class ControllerResult:
     accepted_count: int
     history: list[dict[str, Any]] = field(default_factory=list)
 
+    acceptance: dict[str, Any] = field(default_factory=dict)
+
     def to_dict(self) -> dict[str, Any]:
         return {
+            "acceptance": self.acceptance,
             "best_version": self.best_version,
             "best_score": self.best_score,
             "stop_reason": self.stop_reason,
@@ -100,6 +108,8 @@ class GeometryAgentController:
         current.parent_version = None
         initial_outcome = self._evaluate(current)
         initial_score = score_report(initial_outcome.report)
+        if not np.isfinite(initial_score):
+            raise ValueError("initial score is not finite")
         current_report = initial_outcome.report
         current_report.scene_version = current.version_label
         self.store.snapshot(
@@ -122,14 +132,14 @@ class GeometryAgentController:
 
         for iteration in range(1, self.config.max_iterations + 1):
             iterations_run = iteration
-            if best_score >= self.config.target_score:
+            if best_score >= self.config.target_score and self._acceptance(best_scene, best_report)["passed"]:
                 stop_reason = "target_reached"
                 break
             proposals = propose_geometry_repairs(
                 best_scene,
                 best_report,
                 max_candidates=self.config.max_candidates_per_iteration,
-                step_fraction=self.config.step_fraction,
+                step_fraction=self.config.step_fraction * (0.5 ** patience),
                 pixel_to_world=self.pixel_to_world,
             )
             if not proposals:
@@ -161,6 +171,10 @@ class GeometryAgentController:
 
                 try:
                     outcome = self._evaluate(candidate)
+                    candidate_score = score_report(outcome.report)
+                    violations = self._hard_violations(candidate, outcome.report)
+                    if not np.isfinite(candidate_score):
+                        raise ValueError("candidate score is not finite")
                 except Exception as exc:
                     record = self._candidate_record(
                         candidate_id, proposal, best_report, None, best_version,
@@ -168,8 +182,6 @@ class GeometryAgentController:
                     )
                     self.store.record_candidate(record)
                     continue
-                candidate_score = score_report(outcome.report)
-                violations = self._hard_violations(candidate, outcome.report)
                 eligible, reason = self._judge(
                     best_report, outcome.report, violations, best_score, candidate_score
                 )
@@ -246,7 +258,7 @@ class GeometryAgentController:
         else:
             stop_reason = "max_iterations"
 
-        if best_score >= self.config.target_score:
+        if best_score >= self.config.target_score and self._acceptance(best_scene, best_report)["passed"]:
             stop_reason = "target_reached"
 
         result = ControllerResult(
@@ -257,6 +269,7 @@ class GeometryAgentController:
             stop_reason=stop_reason,
             iterations_run=iterations_run,
             accepted_count=accepted_count,
+            acceptance=self._acceptance(best_scene, best_report),
             history=self.store.read_json(self.run_dir / "history.json", []),
         )
         self.store.write_json(self.run_dir / "controller_result.json", result.to_dict())
@@ -272,6 +285,38 @@ class GeometryAgentController:
             capture=self.config.capture,
             reference_source=self.reference_source,
         )
+
+    def _acceptance(self, scene, report):
+        failures = self._hard_violations(scene, report)
+        checks = {}
+        def check(name, value, threshold, minimum=False):
+            passed = value is not None and np.isfinite(value) and (value >= threshold if minimum else value <= threshold)
+            checks[name] = {"value": value, "threshold": threshold, "passed": bool(passed)}
+            if not passed:
+                failures.append(name)
+        check("silhouette_iou_min", report.metrics.get("silhouette_iou_min"), self.config.min_view_iou, True)
+        if any(v.depth is not None for v in self.reference.values()):
+            check("depth_mae_normalized", report.metrics.get("depth_mae_normalized"), self.config.max_final_depth_error)
+        if any(v.normal is not None for v in self.reference.values()):
+            check("normal_angular_error", report.metrics.get("normal_angular_error"), self.config.max_final_normal_error)
+        if any(v.points_camera is not None for v in self.reference.values()):
+            check("visible_point_distance_normalized", report.metrics.get("visible_point_distance_normalized"), self.config.max_final_point_error)
+            check("geometry_overlap_fraction", report.metrics.get("geometry_overlap_fraction"), self.config.min_geometry_overlap, True)
+        records = {item["view"]: item for item in report.per_view}
+        for name, view in self.reference.items():
+            record = records.get(name, {})
+            check(f"{name}:silhouette_iou", record.get("silhouette_iou"), self.config.min_view_iou, True)
+            if view.depth is not None:
+                depth = record.get("depth") or {}
+                check(f"{name}:depth", depth.get("mae_normalized"), self.config.max_final_depth_error)
+                expected = int((view.mask & np.isfinite(view.depth)).sum())
+                coverage = depth.get("valid_pixels", 0) / expected if expected else None
+                check(f"{name}:depth_coverage", coverage, self.config.min_geometry_overlap, True)
+            if view.normal is not None:
+                normal = record.get("normal") or {}
+                check(f"{name}:normal", normal.get("mean_degrees"), self.config.max_final_normal_error)
+        return {"passed": not failures, "failures": sorted(set(failures)), "checks": checks,
+                "scope": "available reference observations; hidden geometry is not certified"}
 
     def _estimate_pixel_to_world(self) -> float:
         scales = []
@@ -304,6 +349,14 @@ class GeometryAgentController:
         best_score: float,
         candidate_score: float,
     ) -> tuple[bool, str]:
+        if not np.isfinite(candidate_score):
+            return False, "nonfinite candidate score"
+        for key, value in candidate.metrics.items():
+            if isinstance(value, (float, np.floating)) and not np.isfinite(value):
+                return False, f"nonfinite metric: {key}"
+        for key in ("depth_mae_normalized", "normal_angular_error", "visible_point_distance_normalized"):
+            if best.metrics.get(key) is not None and candidate.metrics.get(key) is None:
+                return False, f"required metric disappeared: {key}"
         if violations:
             return False, "hard constraints violated: " + ", ".join(violations)
         best_metrics = best.metrics

@@ -508,3 +508,50 @@ Learned-reference ranking includes depth, normals and visible point residuals;
 legacy synthetic scoring remains unchanged. Single-view alignment is not a
 held-out validation experiment. The Blender backend remains a final export and
 validation stage rather than a per-candidate editing backend.
+
+## Multiview visual agent iteration
+
+`visual-align` adds active visual review around the deterministic evaluator.
+It requires a vision backend executable, supplied as a JSON argv array:
+
+```powershell
+photara-forge visual-align --scene initial_scene.json --reference runs/photo_reference/bundle.json --out runs/visual_alignment --rounds 6 --vision-command '["python", "my_vision_backend.py"]'
+```
+
+The command is invoked as `python my_vision_backend.py REQUEST_JSON RESPONSE_JSON`
+without a shell. The backend must read the request and actually load its image
+files into a vision-capable model. No provider SDK or model credentials are
+bundled; an existing agent can implement this small adapter. A successful
+process exit must produce a JSON response at RESPONSE_JSON:
+
+```json
+{
+  "diagnosis": "The bulb is too wide in the reference view; the side views show a continuous volume.",
+  "done": false,
+  "actions": [{"part_id": "body", "parameter": "outer_radius", "value": 0.045}]
+}
+```
+
+Parameter names/values above are illustrative: use the request's actual scene,
+modifiable parameters and bounds. Only 1–8 finite bounded scalar changes are
+allowed per candidate, applied atomically to a clone. Protected parameters,
+unknown operations and generated Python are rejected. To finish, return
+`done: true` and an empty actions list after reviewing the current model.
+Visual approval and the independent numerical acceptance gates must both pass;
+exhausting the round budget alone is not success.
+
+Each round includes the current scene, quantitative report, original photos
+when present, target masks, reference-camera renders, and six shaded inspection
+renders (front/right/back/left/top/oblique). Inspection cameras remain fixed
+throughout a run so framing cannot hide shape changes. Stage hints progress
+from proportions to parts/connections to details. A decision and image packet
+are persisted for each candidate; failures continue with the previous best.
+Final deliverables include final_scene.json, final_report.json, final_views/
+and visual_result.json. The engine uses deterministic software shaded views;
+Blender export is available through the existing export-blender command.
+
+This version refines an existing parameterized model. It does not autonomously
+create parts, change topology, or automatically certify inter-part attachment.
+Non-reference inspection views provide plausibility evidence, not ground truth.
+A visual improvement with no measurable reference-score improvement currently
+remains rejected: numerical rollback gates are deliberately retained.

@@ -42,3 +42,38 @@ def test_blender_world_normals_convert_to_camera_space() -> None:
     )
     assert convention == "world_to_camera"
     assert np.allclose(converted, reference)
+
+
+def test_generated_camera_intrinsics_roundtrip(tmp_path):
+    """Exercise actual generated assignments for off-centre anisotropic cameras."""
+    import ast
+    from types import SimpleNamespace as NS
+    scene=make_mug_scene()
+    cameras=make_reference_cameras(64,48)
+    result=export_for_blender(scene,cameras,tmp_path/'export')
+    source=(tmp_path/'export'/'build_scene.py').read_text()
+    tree=ast.parse(source)
+    fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='render_all')
+    loop=next(n for n in fn.body if isinstance(n,ast.For))
+    assignments=[]
+    for node in loop.body:
+        if isinstance(node,ast.Assign) and isinstance(node.targets[0],ast.Attribute):
+            text=ast.unparse(node)
+            if 'scene.camera =' in text:
+                break
+            assignments.append(node)
+        elif isinstance(node,ast.Assign) and isinstance(node.targets[0],ast.Name) and node.targets[0].id=='camera_data':
+            assignments.append(node)
+    for width,height,fx,fy,cx,cy in [(640,480,700,530,290,210),(300,600,350,500,170,340)]:
+        camera=dict(width=width,height=height,fx=fx,fy=fy,cx=cx,cy=cy)
+        data=NS()
+        render=NS()
+        env=dict(scene=NS(render=render),camera=camera,name='test',bpy=NS(data=NS(objects={'test':NS(data=data)})))
+        exec(compile(ast.Module(body=assignments,type_ignores=[]),'generated','exec'),env)
+        aspect=render.pixel_aspect_y/render.pixel_aspect_x
+        recovered_cx=(width-1)/2-data.shift_x*width
+        recovered_cy=(height-1)/2+data.shift_y*width/aspect
+        for x,y,z in [(.1,.2,2),(-.3,.1,1)]:
+            np.testing.assert_allclose([fx*x/z+recovered_cx,fx/aspect*y/z+recovered_cy],
+                                       [fx*x/z+cx,fy*y/z+cy],atol=1e-10)
+        assert (render.resolution_x,render.resolution_y)==(width,height)
