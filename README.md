@@ -699,3 +699,75 @@ report and decision, `history.json`, `best.json`, `result.json`, `inputs.json`,
 The final scene/image are copied from the exact winning candidate. `improved`
 means lower loss in the configured regions; it is not a whole-scene pass gate.
 The source blend is not overwritten.
+
+## Reference masks mapped to Blender parts
+
+`evaluate-parts` compares named reference masks with unions of actual Blender
+objects. One semantic part may map to several objects. Paths resolve relative
+to the mapping JSON; masks and photos must have exactly the render dimensions.
+Masks are thresholded grayscale images, not alpha cutouts, and never resized
+implicitly.
+
+```powershell
+photara-forge evaluate-parts --config examples/studio1/parts.json `
+  --out outputs/studio1_parts --blender 'C:\path\to\blender.exe'
+```
+
+A config supplies `blend`, `reference`, optional `samples`, and `parts`:
+
+```json
+{
+  "blend": "scene.blend",
+  "reference": "photo.png",
+  "parts": [{
+    "name": "cabinet",
+    "reference_mask": "cabinet_mask.png",
+    "objects": ["cabinet_body", "cabinet_door"],
+    "edge_margin": 3,
+    "min_interior_fraction": 0.1,
+    "mask_source": "SAM3 instance, visually checked"
+  }]
+}
+```
+
+Object names must exist exactly in Blender; unknown names fail instead of being
+silently dropped. A diagnostic Workbench render encodes object identities with
+flat colors, with shadows, specular highlights, antialiasing and dithering off.
+It retains the scene's camera, geometry and opaque occlusions. The actual beauty
+render is saved first; diagnostic shading and colors do not enter saved candidate
+blends. PNG palette and receipt map encoded IDs back to object names. Unknown
+pixels are reported; blended palette colors are not assigned to another object.
+This is an opaque visibility mask, not a Cycles Cryptomatte/transparent-object
+coverage pass. Transparency, depth of field and motion blur are not matched.
+
+For each part, the report separates:
+
+- Geometry: visible silhouette IoU, false positive/negative pixels, bidirectional
+  boundary distances in pixels and normalized distances.
+- Shape disagreement: reference-only and render-only masks, counted separately.
+- Boundary exclusion: overlapping pixels near either silhouette boundary.
+- Appearance: color/brightness metrics computed only on the intersection of both
+  eroded masks. Positive signed luminance means the render is brighter.
+
+If fewer than 16 reliable pixels remain or overlap covers less than the configured
+fraction of the eroded reference, appearance is `null` with status
+`insufficient_interior_overlap`, never a perfect zero score. Shape mismatch is
+not included in appearance loss. The shared pixel mask prevents broad silhouette
+errors being mistaken for material error, but does not prove internal feature
+alignment within a multi-object group; use finer semantic masks where needed.
+
+Each `part_XX/` contains a report, reference and rendered masks, reliable interior,
+shape-mismatch and boundary-band masks, a masked Lab color-error heatmap (0..50
+Lab units mapped to the color ramp), and a local comparison strip. White in the
+shape overlay means overlap, red means reference-only, blue means render-only.
+These reports assess visible image agreement, not exact dimensions, physical
+material identification or unseen geometry. SAM masks must be inspected: the
+highest-confidence instance may correspond to a different object.
+
+The same `parts` list can replace `regions` in `appearance-align` configs, as in
+`examples/studio1/appearance_parts.json`. Optimization uses only reliable interior
+appearance losses and retains the regional regression guards. Missing reliable
+interiors reject the candidate (and prevent starting from an unscorable baseline).
+Geometry metrics and masks remain in every candidate report, with final diagnostics
+copied to `final_parts/`. Polygon-region and mapped-part modes cannot be combined
+in one config, and their loss scales are not directly comparable.

@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from photara_forge.appearance.metrics import compare_regions
+from photara_forge.appearance.parts import load_mappings, read_object_indices, evaluate_mappings
 from photara_forge.blender_backend.executor import find_blender_executable
 
 
@@ -67,7 +68,11 @@ def run_appearance(config_path, out_dir, *, blender=None):
     if not Path(blend).is_file():
         raise ValueError('input blend is missing')
     reference = np.asarray(Image.open(reference_path).convert('RGB'))
-    compare_regions(reference, reference, config['regions'])
+    if config.get('parts') and config.get('regions'):
+        raise ValueError('choose mapped parts or polygon regions')
+    mappings = load_mappings(config, config_path.parent, reference.shape[:2]) if config.get('parts') else None
+    if mappings is None:
+        compare_regions(reference, reference, config['regions'])
     params = config['parameters']
     if not 1 <= len(params) <= 64:
         raise ValueError('provide 1..64 parameters')
@@ -99,14 +104,17 @@ def run_appearance(config_path, out_dir, *, blender=None):
                                 reference=reference_path,
                                 reference_sha256=hashlib.sha256(Path(reference_path).read_bytes()).hexdigest()))
     worker = Path(__file__).with_name('blender_worker.py')
+    visibility_hash = None
 
     def render(directory, state, fingerprint=None, save=False):
+        nonlocal visibility_hash
         directory.mkdir()
         if hashlib.sha256(Path(blend).read_bytes()).hexdigest() != source_hash:
             raise ValueError('source blend changed during search')
         request = dict(blend=blend, state=list(state.values()), fingerprint=fingerprint,
                        samples=samples, render=str(directory/'render.png'),
                        receipt=str(directory/'receipt.json'),
+                       object_ids=str(directory/'object_ids.png') if mappings else None,
                        save_blend=str(directory/'scene.blend') if save else None)
         write(directory/'request.json', request)
         proc = subprocess.run([executable, '-b', '--factory-startup', '--python-exit-code', '1',
@@ -119,7 +127,27 @@ def run_appearance(config_path, out_dir, *, blender=None):
         if fingerprint and receipt['fingerprint'] != fingerprint:
             raise ValueError('fixed scene fingerprint mismatch')
         candidate = np.asarray(Image.open(directory/'render.png').convert('RGB'))
-        report = compare_regions(reference, candidate, config['regions'])
+        if mappings:
+            indices = read_object_indices(directory/'object_ids.png', receipt['object_palette'])
+            current_visibility = hashlib.sha256(indices.tobytes()).hexdigest()
+            if visibility_hash is not None and current_visibility != visibility_hash:
+                raise ValueError('visible object masks changed during appearance-only search')
+            visibility_hash = current_visibility
+            report = evaluate_mappings(reference, candidate, indices, receipt['object_ids'], mappings, directory)
+            regions = []
+            for (part, _), record in zip(mappings, report['parts']):
+                if record['appearance'] is None:
+                    write(directory/'report.json', report)
+                    raise ValueError('insufficient reliable overlap for '+part['name'])
+                weight = part.get('weight', 1.)
+                if isinstance(weight, bool) or not np.isfinite(weight) or weight <= 0:
+                    raise ValueError('part weight must be positive and finite')
+                regions.append(dict(name=part['name'], weight=float(weight),
+                                    pixels=record['reliable_pixels'], **record['appearance']))
+            report['regions'] = regions
+            report['loss'] = float(np.average([r['loss'] for r in regions], weights=[r['weight'] for r in regions]))
+        else:
+            report = compare_regions(reference, candidate, config['regions'])
         write(directory/'report.json', report)
         return report, receipt['fingerprint']
 
@@ -185,7 +213,7 @@ def run_appearance(config_path, out_dir, *, blender=None):
         canvas.paste(im, (i*target.width, 24))
         draw.text((i*target.width+8, 5), label, fill='black')
     canvas.save(out/'comparison.png')
-    for i, region in enumerate(config['regions']):
+    for i, region in enumerate(config.get('regions', [])):
         polygon = np.asarray(region['polygon'])
         x0, y0 = np.floor(polygon.min(axis=0)).astype(int)
         x1, y1 = np.ceil(polygon.max(axis=0)).astype(int)+1
@@ -194,4 +222,7 @@ def run_appearance(config_path, out_dir, *, blender=None):
         for j, crop in enumerate(crops):
             panel.paste(crop, (j*(x1-x0), 0))
         panel.save(out/f'region_{i:02d}.png')
+    if mappings:
+        for directory in best_dir.glob('part_*'):
+            shutil.copytree(directory, out/'final_parts'/directory.name)
     return result

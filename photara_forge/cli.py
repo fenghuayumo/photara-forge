@@ -14,6 +14,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Reference-conditioned geometry verification for Blender agents",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+    part_eval = subparsers.add_parser("evaluate-parts", help="Compare reference masks to Blender object IDs")
+    part_eval.add_argument("--config", required=True)
+    part_eval.add_argument("--out", required=True)
+    part_eval.add_argument("--blender", default=None)
     appearance = subparsers.add_parser("appearance-align", help="Optimize appearance with fixed geometry and camera")
     appearance.add_argument("--config", required=True, help="Regional appearance search JSON")
     appearance.add_argument("--out", required=True, help="New or empty output folder")
@@ -187,6 +191,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "evaluate-parts":
+        from photara_forge.appearance.parts import run_part_evaluation
+        print(json.dumps(run_part_evaluation(args.config, args.out, blender=args.blender), indent=2))
+        return 0
     if args.command == "appearance-align":
         from photara_forge.appearance.optimize import run_appearance
         result = run_appearance(args.config, args.out, blender=args.blender)

@@ -87,13 +87,51 @@ def main():
         scene.cycles.seed = 0
         scene.cycles.use_animated_seed = False
         scene.cycles.samples = request['samples']
+    ids = {}
     bpy.ops.render.render(write_still=True)
     if fingerprint(scene) != after:
         raise ValueError('geometry or camera changed during rendering')
     if request.get('save_blend'):
         bpy.ops.wm.save_as_mainfile(filepath=request['save_blend'])
+    palette = {}
+    if request.get('object_ids'):
+        # A separate flat Workbench visibility render encodes actual Blender
+        # object identities, avoiding version-dependent Cycles EXR pass names.
+        # Beauty is already saved. Diagnostic settings never enter saved blends.
+        scene.render.engine = 'BLENDER_WORKBENCH'
+        scene.display.render_aa = 'OFF'
+        scene.render.dither_intensity = 0
+        shading = scene.display.shading
+        shading.light = 'FLAT'
+        shading.color_type = 'OBJECT'
+        shading.show_shadows = False
+        shading.show_cavity = False
+        shading.show_specular_highlight = False
+        shading.show_object_outline = False
+        scene.render.film_transparent = True
+        scene.render.image_settings.color_mode = 'RGBA'
+        scene.view_settings.view_transform = 'Standard'
+        scene.view_settings.look = 'None'
+        scene.view_settings.exposure = 0
+        scene.view_settings.gamma = 1
+        def linear(v):
+            v = v/255
+            return v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4
+        for i, obj in enumerate(sorted((o for o in scene.objects if o.type in
+                                       {'MESH', 'CURVE', 'SURFACE', 'META', 'FONT'}), key=lambda o: o.name), 1):
+            if i > 4095:
+                raise ValueError('too many objects for encoded visibility masks')
+            # 16 levels per channel, spaced by 16 to separate identities.
+            rgb = [8+16*((i >> shift)&15) for shift in (0,4,8)]
+            obj.color = (*[linear(v) for v in rgb],1)
+            ids[obj.name] = i
+            palette[str(i)] = rgb
+        scene.render.filepath = request['object_ids']
+        bpy.ops.render.render(write_still=True)
     Path(request['receipt']).write_text(json.dumps({'fingerprint': after,
         'state': request['state'], 'render': request['render'],
+        'object_ids': ids, 'object_palette': palette,
+        'mask_backend': 'blender_workbench_opaque_visibility',
         'blender_version': bpy.app.version_string}), encoding='utf-8')
 
 

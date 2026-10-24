@@ -1,0 +1,137 @@
+{
+  "blend": "../../outputs/studio1_appearance_final/final.blend",
+  "reference": "../../outputs/studio1_scene/reference_photo.png",
+  "samples": 32,
+  "parts": [
+    {
+      "name": "island",
+      "reference_mask": "../../outputs/studio1_part_masks/island.png",
+      "objects": [
+        "island_carcass_floor",
+        "carcass_side_left",
+        "carcass_side_right",
+        "carcass_rear",
+        "toe_kick",
+        "front_panel_0",
+        "front_panel_1",
+        "front_drawer",
+        "front_drawer_pull",
+        "front_door_0",
+        "front_door_1",
+        "front_panel_2",
+        "right_door_0",
+        "right_drawer_0",
+        "right_pull_0",
+        "right_door_1",
+        "right_drawer_1",
+        "right_pull_1",
+        "right_door_2",
+        "right_drawer_2",
+        "right_pull_2",
+        "right_door_3",
+        "right_drawer_3",
+        "right_pull_3",
+        "right_door_4",
+        "right_drawer_4",
+        "right_pull_4",
+        "right_door_5",
+        "right_drawer_5",
+        "right_pull_5",
+        "worktop_left",
+        "worktop_right",
+        "worktop_front",
+        "worktop_rear",
+        "sink_bottom",
+        "sink_wall_a",
+        "sink_wall_b",
+        "sink_wall_c",
+        "sink_wall_d",
+        "splash_divider"
+      ],
+      "edge_margin": 4,
+      "mask_source": "SAM3 original-size workbench instance"
+    },
+    {
+      "name": "cupboard",
+      "objects": [
+        "wall_cupboard_shell",
+        "wall_cupboard_door_0",
+        "wall_cupboard_glass_0",
+        "wall_cupboard_door_1",
+        "wall_cupboard_glass_1",
+        "wall_cupboard_door_2",
+        "wall_cupboard_glass_2",
+        "wall_cupboard_door_3",
+        "wall_cupboard_glass_3"
+      ],
+      "reference_mask": "../../outputs/studio1_part_masks/cupboard.png",
+      "edge_margin": 3,
+      "mask_source": "SAM3 image segmentation; selected instance visually checked"
+    },
+    {
+      "name": "exhaust",
+      "objects": [
+        "exhaust_white_0",
+        "exhaust_elbow_0",
+        "exhaust_cuff_a_0",
+        "exhaust_white_1",
+        "exhaust_elbow_1",
+        "exhaust_cuff_a_1",
+        "exhaust_hub_1",
+        "exhaust_white_2",
+        "exhaust_elbow_2",
+        "exhaust_cuff_a_2",
+        "exhaust_hub_2",
+        "exhaust_white_3",
+        "exhaust_elbow_3",
+        "exhaust_cuff_a_3",
+        "exhaust_hub_3",
+        "extraction_funnel"
+      ],
+      "reference_mask": "../../outputs/studio1_part_masks/exhaust.png",
+      "edge_margin": 3,
+      "mask_source": "SAM3 image segmentation; selected instance visually checked"
+    },
+    {
+      "name": "countertop",
+      "objects": [
+        "worktop_left",
+        "worktop_right",
+        "worktop_front",
+        "worktop_rear"
+      ],
+      "reference_mask": "../../outputs/studio1_part_masks/countertop.png",
+      "edge_margin": 3,
+      "mask_source": "SAM3 image segmentation; selected instance visually checked"
+    }
+  ],
+  "parameters": [
+    {
+      "kind": "material",
+      "name": "red",
+      "property": "Base Color",
+      "bounds": [
+        0,
+        1
+      ],
+      "values": [
+        [
+          0.2,
+          0.001,
+          0.002,
+          1
+        ],
+        [
+          0.8,
+          0.01,
+          0.02,
+          1
+        ]
+      ]
+    }
+  ],
+  "max_candidates": 2,
+  "rounds": 1,
+  "min_improvement": 0.01,
+  "max_region_regression": 0.5
+}

@@ -68,3 +68,27 @@ exposure, cabinet/worktop/red base colors, worktop roughness, environment streng
 and window-fill energy. It preserves the input blend and writes a new winning
 scene and regional diagnostics. The search is an image-matching appearance pass;
 review the whole scene and an alternate view before accepting the materials.
+
+## Mapped-part diagnostics
+
+Generate reference masks for this specific photo (SAM3 Python package required):
+
+```powershell
+$env:PHOTARA_REFERENCE_IMAGE = 'C:\path\to\studio1.png'
+$env:PHOTARA_SAM_CHECKPOINT = 'C:\models\sam3.pt'
+python examples/studio1/segment_parts.py
+photara-forge evaluate-parts --config examples/studio1/parts.json `
+  --out outputs/studio1_parts --blender 'C:\path\to\blender.exe'
+```
+
+The mapping expects the winning blend from the preceding appearance example and
+the original-sized `reference_photo.png`. Inspect generated masks before using
+them on another image. In studio1, the highest-confidence countertop instance
+belongs to the left wall counter, so the example explicitly selects the verified
+central-island instance (candidate 0). Mapping is at semantic-group granularity:
+island, cupboard, exhaust arm, countertop. It does not establish separate
+pixel-level correspondence for every door frame or joint inside those groups.
+
+`appearance_parts.json` demonstrates a two-candidate red-material search using
+these masks. It runs through `appearance-align` and scores common eroded interiors
+while retaining separate geometry diagnostics and excluding shape mismatch.
