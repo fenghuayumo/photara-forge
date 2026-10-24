@@ -771,3 +771,88 @@ interiors reject the candidate (and prevent starting from an unscorable baseline
 Geometry metrics and masks remain in every candidate report, with final diagnostics
 copied to `final_parts/`. Polygon-region and mapped-part modes cannot be combined
 in one config, and their loss scales are not directly comparable.
+
+## Internal-structure geometry checks
+
+An outer silhouette is only a coarse shape measurement. A high group IoU cannot
+certify door spacing, frame widths, window openings, holes, shelves, or other
+internal features. Unannotated part reports now explicitly state
+`unverified_internal_structure` instead of implying a full geometry pass.
+
+A part mapping may declare `structural_features`, each containing a unique
+`name`, exact Blender `objects`, a full-image pixel `reference_polygon`,
+`min_iou` (default .75), and optional `reference_source`. Predictions use the
+visible object-ID masks, independent of render color. For each feature the report
+includes IoU, bidirectional boundary distances, bounding boxes, width/height
+ratios, centroid offset, missing objects, and a pass/fail result. Missing required
+feature objects count as failures. Existing feature objects must belong to the
+parent part mapping; misspelling an expected object can therefore produce a
+missing-feature failure and must be checked during annotation review.
+
+When structural features are present, all feature gates and parent
+`min_geometry_iou` (default .90) must pass. Otherwise geometry is `failed`,
+appearance is `null`, and `appearance_status` is `blocked_by_geometry`.
+Appearance optimization refuses an unscorable initial scene and rejects an
+unscorable candidate. Feature mismatch regions, dilated by the edge margin,
+are also excluded from appearance interiors. Passing is limited to the explicit
+annotations, not full 3D validation or automatic feature discovery.
+
+The studio1 cupboard example now checks four individually annotated glass
+openings and four visible horizontal dividers. The approximate reference polygons
+were manually marked from the original photograph; they are not model-derived
+truth or precision measurements. Its outer IoU is about .896, but opening IoUs
+are only .176/.274/.394/.672, and four required divider objects are absent.
+It therefore fails structure validation and no longer receives a material score.
+This exposes a representation/proportion problem that the former group mask hid.
+`structural_overlay.png`, `structure_XX.png` and `structural_mismatch.png` show
+these diagnostics separately from shading. Fine surface grooves, reflection
+edges and texture are not automatically certified as geometry by these checks.
+
+## Spatial placement contracts
+
+Image agreement does not certify assembly or room placement. Declare
+`spatial_constraints` in `evaluate-parts` or `appearance-align` configs to audit
+actual evaluated Blender world-space geometry. No spatial declarations are
+reported as `unverified`, not passed. Missing objects or unsupported faces are
+`unresolved` and prevent the declared constraint set from passing.
+
+```json
+{
+  "spatial_constraints": [{
+    "name": "counter_against_wall",
+    "type": "flush_to_plane",
+    "source": "wall_counter_body",
+    "target": "left_wall",
+    "source_normal_world": [-1, 0, 0],
+    "target_normal_world": [1, 0, 0],
+    "source_side": "max",
+    "target_side": "max",
+    "distance_tolerance": 0.005,
+    "angle_tolerance_deg": 1,
+    "min_contact_coverage": 0.95
+  }]
+}
+```
+
+The normals identify support faces in world space; `min`/`max` select the extreme
+face along each normal. Normals must describe the actual candidate face, not an
+image-plane direction. Non-planar or degenerate support faces remain unresolved.
+`flush_to_plane` checks parallelism, every selected source-face vertex's absolute
+signed distance to the target plane, and projected footprint coverage within the
+finite rectangular target patch. Negative and positive separation are both
+limited, catching penetration as well as gaps. Coverage is a projected bounding
+rectangle fraction, not a measured physical contact area. The target rectangle
+must have actual corner support, so this does not silently extend a finite wall
+into an infinite plane. `parallel_to_plane` checks only orientation. This version
+supports planar support faces/rectangular target patches, not arbitrary curved or
+concave contacts, physical strength, or complete mesh collision analysis.
+
+Distances are in blend world units; choose tolerances using the scene's declared
+scale. The studio1 example uses an assumed metre scale, not a measured scale.
+The current counter example fails distance and parallelism checks, as expected.
+It records about 27.27 degrees of misalignment and 2.30 scene units maximum
+separation. No transform is changed by validation. In `appearance-align`, failed
+or unresolved declared spatial contracts stop the run before candidate search,
+in both mapped-part and polygon-region modes. In `evaluate-parts`, `spatial`
+retains the individual checks and `geometry_status=failed_spatial_constraints`
+marks the whole scene placement failure separately from local part appearance.

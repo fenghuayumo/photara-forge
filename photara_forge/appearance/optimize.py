@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 
 from photara_forge.appearance.metrics import compare_regions
 from photara_forge.appearance.parts import load_mappings, read_object_indices, evaluate_mappings
+from photara_forge.scene.spatial import audit_spatial_constraints
 from photara_forge.blender_backend.executor import find_blender_executable
 
 
@@ -112,6 +113,7 @@ def run_appearance(config_path, out_dir, *, blender=None):
         if hashlib.sha256(Path(blend).read_bytes()).hexdigest() != source_hash:
             raise ValueError('source blend changed during search')
         request = dict(blend=blend, state=list(state.values()), fingerprint=fingerprint,
+                       spatial_constraints=config.get('spatial_constraints', []),
                        samples=samples, render=str(directory/'render.png'),
                        receipt=str(directory/'receipt.json'),
                        object_ids=str(directory/'object_ids.png') if mappings else None,
@@ -127,6 +129,10 @@ def run_appearance(config_path, out_dir, *, blender=None):
         if fingerprint and receipt['fingerprint'] != fingerprint:
             raise ValueError('fixed scene fingerprint mismatch')
         candidate = np.asarray(Image.open(directory/'render.png').convert('RGB'))
+        spatial = audit_spatial_constraints(receipt['world_geometry'], config.get('spatial_constraints', []))
+        if spatial['status'] == 'failed':
+            write(directory/'report.json', {'geometry_status': 'failed_spatial_constraints', 'spatial': spatial})
+            raise ValueError('spatial constraints failed; repair scene placement before appearance fitting')
         if mappings:
             indices = read_object_indices(directory/'object_ids.png', receipt['object_palette'])
             current_visibility = hashlib.sha256(indices.tobytes()).hexdigest()
@@ -138,7 +144,8 @@ def run_appearance(config_path, out_dir, *, blender=None):
             for (part, _), record in zip(mappings, report['parts']):
                 if record['appearance'] is None:
                     write(directory/'report.json', report)
-                    raise ValueError('insufficient reliable overlap for '+part['name'])
+                    raise ValueError(record['appearance_status']+' for '+part['name']+
+                                     '; repair geometry or reference mapping before appearance fitting')
                 weight = part.get('weight', 1.)
                 if isinstance(weight, bool) or not np.isfinite(weight) or weight <= 0:
                     raise ValueError('part weight must be positive and finite')
@@ -148,6 +155,7 @@ def run_appearance(config_path, out_dir, *, blender=None):
             report['loss'] = float(np.average([r['loss'] for r in regions], weights=[r['weight'] for r in regions]))
         else:
             report = compare_regions(reference, candidate, config['regions'])
+        report['spatial'] = spatial
         write(directory/'report.json', report)
         return report, receipt['fingerprint']
 

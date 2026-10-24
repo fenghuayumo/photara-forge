@@ -55,3 +55,28 @@ def test_mapping_uses_visible_object_union_and_rejects_unknown_ids(tmp_path):
     assert (tmp_path/'part_00'/'comparison.png').exists()
     with pytest.raises(ValueError,match='unknown Blender objects'):
         evaluate_mappings(image,image,ids,{'door':1},[(mapping,mask)],tmp_path)
+
+
+def test_internal_feature_shift_fails_despite_perfect_outer_silhouette(tmp_path):
+    from photara_forge.appearance.parts import evaluate_mappings
+    image=np.full((64,64,3),100,np.uint8)
+    ids=np.zeros((64,64),np.int32);ids[5:59,5:59]=1;ids[15:45,10:20]=2
+    feature=dict(name='window',objects=['glass'],reference_polygon=[[30,15],[40,15],[40,44],[30,44]],min_iou=.75)
+    mapping=dict(name='cabinet',objects=['frame','glass'],reference_mask_sha256='test',structural_features=[feature])
+    report=evaluate_mappings(image,image,ids,{'frame':1,'glass':2},[(mapping,ids>0)],tmp_path)
+    record=report['parts'][0]
+    assert record['geometry']['silhouette']['iou']==1
+    assert record['geometry']['structure']['features'][0]['silhouette']['iou']==0
+    assert record['geometry']['status']=='failed'
+    assert record['appearance_status']=='blocked_by_geometry'
+    assert record['appearance'] is None
+
+
+def test_missing_required_feature_is_failed_not_silently_ignored():
+    from photara_forge.appearance.structure import evaluate_structure
+    ids=np.ones((32,32),np.int32)
+    feature=dict(name='shelf',objects=['missing_shelf'],reference_polygon=[[5,10],[25,10],[25,12],[5,12]])
+    report,excluded,_=evaluate_structure([feature],ids,{'frame':1},['frame'],2)
+    assert report['status']=='failed'
+    assert report['features'][0]['missing_objects']==['missing_shelf']
+    assert excluded.any()

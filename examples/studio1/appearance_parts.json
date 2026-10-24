@@ -66,7 +66,218 @@
       ],
       "reference_mask": "../../outputs/studio1_part_masks/cupboard.png",
       "edge_margin": 3,
-      "mask_source": "SAM3 image segmentation; selected instance visually checked"
+      "mask_source": "SAM3 image segmentation; selected instance visually checked",
+      "min_geometry_iou": 0.85,
+      "structural_features": [
+        {
+          "name": "glass_opening_0",
+          "objects": [
+            "wall_cupboard_glass_0"
+          ],
+          "reference_polygon": [
+            [
+              160,
+              119
+            ],
+            [
+              200,
+              122
+            ],
+            [
+              200,
+              194
+            ],
+            [
+              160,
+              193
+            ]
+          ],
+          "min_iou": 0.75,
+          "reference_source": "manual visible opening annotation in studio1 photo; approximate pixels"
+        },
+        {
+          "name": "glass_opening_1",
+          "objects": [
+            "wall_cupboard_glass_1"
+          ],
+          "reference_polygon": [
+            [
+              224,
+              124
+            ],
+            [
+              262,
+              127
+            ],
+            [
+              262,
+              195
+            ],
+            [
+              224,
+              194
+            ]
+          ],
+          "min_iou": 0.75,
+          "reference_source": "manual visible opening annotation in studio1 photo; approximate pixels"
+        },
+        {
+          "name": "glass_opening_2",
+          "objects": [
+            "wall_cupboard_glass_2"
+          ],
+          "reference_polygon": [
+            [
+              287,
+              130
+            ],
+            [
+              319,
+              132
+            ],
+            [
+              319,
+              197
+            ],
+            [
+              287,
+              196
+            ]
+          ],
+          "min_iou": 0.75,
+          "reference_source": "manual visible opening annotation in studio1 photo; approximate pixels"
+        },
+        {
+          "name": "glass_opening_3",
+          "objects": [
+            "wall_cupboard_glass_3"
+          ],
+          "reference_polygon": [
+            [
+              340,
+              134
+            ],
+            [
+              369,
+              137
+            ],
+            [
+              369,
+              198
+            ],
+            [
+              340,
+              197
+            ]
+          ],
+          "min_iou": 0.75,
+          "reference_source": "manual visible opening annotation in studio1 photo; approximate pixels"
+        },
+        {
+          "name": "visible_horizontal_divider_0",
+          "objects": [
+            "wall_cupboard_crossbar_0"
+          ],
+          "reference_polygon": [
+            [
+              160,
+              163
+            ],
+            [
+              200,
+              165
+            ],
+            [
+              200,
+              167
+            ],
+            [
+              160,
+              165
+            ]
+          ],
+          "min_iou": 0.6,
+          "reference_source": "manual visible divider annotation; currently missing explicit geometry"
+        },
+        {
+          "name": "visible_horizontal_divider_1",
+          "objects": [
+            "wall_cupboard_crossbar_1"
+          ],
+          "reference_polygon": [
+            [
+              224,
+              167
+            ],
+            [
+              262,
+              169
+            ],
+            [
+              262,
+              171
+            ],
+            [
+              224,
+              169
+            ]
+          ],
+          "min_iou": 0.6,
+          "reference_source": "manual visible divider annotation; currently missing explicit geometry"
+        },
+        {
+          "name": "visible_horizontal_divider_2",
+          "objects": [
+            "wall_cupboard_crossbar_2"
+          ],
+          "reference_polygon": [
+            [
+              287,
+              171
+            ],
+            [
+              319,
+              173
+            ],
+            [
+              319,
+              175
+            ],
+            [
+              287,
+              173
+            ]
+          ],
+          "min_iou": 0.6,
+          "reference_source": "manual visible divider annotation; currently missing explicit geometry"
+        },
+        {
+          "name": "visible_horizontal_divider_3",
+          "objects": [
+            "wall_cupboard_crossbar_3"
+          ],
+          "reference_polygon": [
+            [
+              340,
+              175
+            ],
+            [
+              369,
+              177
+            ],
+            [
+              369,
+              179
+            ],
+            [
+              340,
+              177
+            ]
+          ],
+          "min_iou": 0.6,
+          "reference_source": "manual visible divider annotation; currently missing explicit geometry"
+        }
+      ]
     },
     {
       "name": "exhaust",
@@ -133,5 +344,28 @@
   "max_candidates": 2,
   "rounds": 1,
   "min_improvement": 0.01,
-  "max_region_regression": 0.5
+  "max_region_regression": 0.5,
+  "spatial_constraints": [
+    {
+      "name": "wall_counter_against_left_wall",
+      "type": "flush_to_plane",
+      "source": "wall_counter_body",
+      "target": "left_wall",
+      "source_normal_world": [
+        -0.8888363585432201,
+        0.45822475678604313,
+        0
+      ],
+      "target_normal_world": [
+        1,
+        0,
+        0
+      ],
+      "source_side": "max",
+      "target_side": "max",
+      "distance_tolerance": 0.005,
+      "angle_tolerance_deg": 1,
+      "min_contact_coverage": 0.95
+    }
+  ]
 }

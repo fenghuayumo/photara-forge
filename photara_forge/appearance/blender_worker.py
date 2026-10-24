@@ -79,6 +79,18 @@ def main():
     after = fingerprint(scene)
     if before != after or (request.get('fingerprint') and after != request['fingerprint']):
         raise ValueError('geometry or camera changed')
+    world_geometry = {}
+    graph = bpy.context.evaluated_depsgraph_get()
+    names = {c[k] for c in request.get('spatial_constraints', []) for k in ['source', 'target']}
+    for name in names:
+        obj = scene.objects.get(name)
+        if obj is not None and obj.type == 'MESH':
+            evaluated = obj.evaluated_get(graph)
+            mesh = evaluated.to_mesh()
+            try:
+                world_geometry[name] = [list(evaluated.matrix_world @ v.co) for v in mesh.vertices]
+            finally:
+                evaluated.to_mesh_clear()
     scene.render.image_settings.file_format = 'PNG'
     scene.render.image_settings.color_mode = 'RGB'
     scene.render.image_settings.color_depth = '8'
@@ -131,6 +143,7 @@ def main():
     Path(request['receipt']).write_text(json.dumps({'fingerprint': after,
         'state': request['state'], 'render': request['render'],
         'object_ids': ids, 'object_palette': palette,
+        'world_geometry': world_geometry,
         'mask_backend': 'blender_workbench_opaque_visibility',
         'blender_version': bpy.app.version_string}), encoding='utf-8')
 

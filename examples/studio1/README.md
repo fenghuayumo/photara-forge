@@ -92,3 +92,15 @@ pixel-level correspondence for every door frame or joint inside those groups.
 `appearance_parts.json` demonstrates a two-candidate red-material search using
 these masks. It runs through `appearance-align` and scores common eroded interiors
 while retaining separate geometry diagnostics and excluding shape mismatch.
+
+The cupboard mapping in `parts.json` additionally includes manually annotated
+internal opening/divider checks. The current model intentionally fails these
+checks; use its reports to correct geometry before material fitting. A high
+outer IoU does not pass the internal structure gate. These annotations are
+specific approximate measurements from studio1, not an automatic geometry oracle.
+
+The example additionally declares the wall-counter-to-left-wall spatial contract.
+It currently fails parallelism and gap tolerances. Both that layout defect and
+the cupboard internal-feature defect must be addressed before the strict mapped
+appearance example can proceed. Validation only reports these errors; it does
+not move the wall or counter to make the image appear aligned.

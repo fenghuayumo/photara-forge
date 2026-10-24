@@ -11,6 +11,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from photara_forge.appearance.metrics import masked_appearance
+from photara_forge.appearance.structure import evaluate_structure
+from photara_forge.scene.spatial import audit_spatial_constraints
 from photara_forge.blender_backend.executor import find_blender_executable
 from photara_forge.evaluator.boundary_distance import boundary_metrics
 from photara_forge.evaluator.silhouette import mask_metrics
@@ -120,6 +122,41 @@ def evaluate_mappings(reference, render, indices, object_ids, mappings, out):
             edge_margin=part.get('edge_margin', 3), min_interior_fraction=part.get('min_interior_fraction', .1))
         directory = out/f'part_{i:02d}'
         directory.mkdir()
+        record['geometry']['status'] = 'unverified_internal_structure'
+        if part.get('structural_features'):
+            structural, excluded, overlays = evaluate_structure(part['structural_features'], indices,
+                object_ids, part['objects'], part.get('edge_margin', 3))
+            record['geometry']['structure'] = structural
+            structural_overlay = np.zeros_like(reference)
+            for j, overlay in enumerate(overlays):
+                Image.fromarray(overlay).save(directory/f'structure_{j:02d}.png')
+                visible = overlay.any(axis=2)
+                structural_overlay[visible] = overlay[visible]
+            Image.fromarray(structural_overlay).save(directory/'structural_overlay.png')
+            Image.fromarray(excluded.astype(np.uint8)*255).save(directory/'structural_mismatch.png')
+            record['excluded']['structural_mismatch_pixels'] = int(excluded.sum())
+            interior &= ~excluded
+            record['candidate_interior_pixels'] = int(interior.sum())
+            minimum = part.get('min_geometry_iou', .9)
+            if not np.isfinite(minimum) or not 0 <= minimum <= 1:
+                raise ValueError('min_geometry_iou must be in 0..1')
+            silhouette_ok = record['geometry']['silhouette']['iou'] is not None and record['geometry']['silhouette']['iou'] >= minimum
+            passed = structural['status'] == 'passed' and silhouette_ok
+            record['geometry'].update(status='passed_annotated_checks' if passed else 'failed',
+                                      min_iou=minimum, silhouette_passed=bool(silhouette_ok))
+            if not passed:
+                record.update(appearance=None, appearance_status='blocked_by_geometry', reliable_pixels=0)
+                record['interior_reference_fraction'] = 0.
+                interior[:] = False
+            elif interior.sum() < 16 or interior.sum()/max(1, target.sum()) < part.get('min_interior_fraction', .1):
+                record.update(appearance=None, appearance_status='insufficient_interior_overlap', reliable_pixels=0)
+                interior[:] = False
+            else:
+                stats = masked_appearance(reference, render, interior)
+                lab = [cv2.cvtColor(im.astype(np.float32)/255, cv2.COLOR_RGB2LAB) for im in [reference,render]]
+                stats['signed_luminance_difference'] = float(np.median(lab[1][...,0][interior])-np.median(lab[0][...,0][interior]))
+                record.update(appearance=stats, reliable_pixels=int(interior.sum()))
+                record['interior_reference_fraction'] = float(interior.sum()/max(1, target.sum()))
         for key, mask in [('reference_mask', target), ('render_mask', prediction),
                           ('reliable_interior', interior), ('geometry_mismatch', mismatch),
                           ('overlap_boundary_band', band)]:
@@ -140,7 +177,8 @@ def evaluate_mappings(reference, render, indices, object_ids, mappings, out):
         images = [reference, render, overlay, error]
         canvas = Image.new('RGB', ((x1-x0)*4, y1-y0+24), 'white')
         draw = ImageDraw.Draw(canvas)
-        for j, (label, im) in enumerate(zip(['Reference', 'Render', 'Shape mismatch', 'Interior color error'], images)):
+        color_label = 'Appearance blocked' if record['appearance_status']=='blocked_by_geometry' else 'Interior color error'
+        for j, (label, im) in enumerate(zip(['Reference', 'Render', 'Shape mismatch', color_label], images)):
             canvas.paste(Image.fromarray(im[y0:y1, x0:x1]), (j*(x1-x0), 24))
             draw.text((j*(x1-x0)+3, 5), label, fill='black')
         canvas.save(directory/'comparison.png')
@@ -149,7 +187,7 @@ def evaluate_mappings(reference, render, indices, object_ids, mappings, out):
                       reference_mask_sha256=part['reference_mask_sha256'])
         (directory/'report.json').write_text(json.dumps(record, indent=2, allow_nan=False))
         reports.append(record)
-    return {'parts': reports, 'metric_version': 'matched_parts_v1',
+    return {'parts': reports, 'metric_version': 'matched_parts_v2_structure',
             'mask_backend': 'blender_workbench_opaque_visibility',
             'unknown_id_pixels': int((indices < 0).sum()),
             'scope': 'Visible Blender object masks; color is evaluated only on shared eroded interiors. '
@@ -174,6 +212,7 @@ def run_part_evaluation(config_path, out_dir, *, blender=None):
         raise ValueError('Blender executable required')
     out.mkdir(parents=True, exist_ok=True)
     request = dict(blend=str(blend), state=[], samples=config.get('samples', 32),
+                   spatial_constraints=config.get('spatial_constraints', []),
                    render=str(out/'render.png'), receipt=str(out/'receipt.json'),
                    object_ids=str(out/'object_ids.png'))
     if type(request['samples']) is not int or not 1 <= request['samples'] <= 4096:
@@ -191,6 +230,9 @@ def run_part_evaluation(config_path, out_dir, *, blender=None):
     np.save(out/'object_ids.npy', indices)
     render = np.asarray(Image.open(out/'render.png').convert('RGB'))
     report = evaluate_mappings(reference, render, indices, receipt['object_ids'], mappings, out)
+    report['spatial'] = audit_spatial_constraints(receipt['world_geometry'], config.get('spatial_constraints', []))
+    if report['spatial']['status'] == 'failed':
+        report['geometry_status'] = 'failed_spatial_constraints'
     (out/'config.json').write_text(json.dumps(config, indent=2))
     (out/'report.json').write_text(json.dumps(report, indent=2, allow_nan=False))
     return report
