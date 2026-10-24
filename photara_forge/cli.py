@@ -20,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     photo.add_argument("--prompt", required=True)
     photo.add_argument("--moge-checkpoint", required=True)
     photo.add_argument("--sam-checkpoint")
+    photo.add_argument("--moge-version", choices=["2", "3"], default="3")
     photo.add_argument("--device", default="cuda")
     photo.add_argument("--part-prompts", default="{}", help="JSON mapping scene part IDs to text prompts")
     photo.add_argument("--instance-index", type=int)

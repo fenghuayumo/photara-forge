@@ -14,7 +14,7 @@ import trimesh
 
 from photara_forge.reference.bundle import ReferenceBundle, ReferenceView
 from photara_forge.reference.camera import Camera
-from photara_forge.reference.learned_backends import Sam3Backend, MoGe3Backend, SegmentationResult
+from photara_forge.reference.learned_backends import Sam3Backend, MoGe3Backend, MoGe2Backend, SegmentationResult
 from photara_forge.reference.monocular_geometry import MonocularGeometry
 
 
@@ -43,7 +43,9 @@ def select_instance(result: SegmentationResult, shape, index=None, target=None):
 
 def infer_models(rgb, prompt, part_prompts, *, sam_checkpoint=None, moge_checkpoint,
                  device="cuda", threshold=0.5, resolution_level=9, refine_steps=3, fov_x=None,
-                 segmentation_backend=None, geometry_backend=None):
+                 segmentation_backend=None, geometry_backend=None, moge_version="3"):
+    if moge_version not in {"2", "3"}:
+        raise ValueError("moge_version must be 2 or 3")
     own_sam = segmentation_backend is None
     sam = segmentation_backend or Sam3Backend(sam_checkpoint, device=device, threshold=threshold)
     try:
@@ -52,7 +54,7 @@ def infer_models(rgb, prompt, part_prompts, *, sam_checkpoint=None, moge_checkpo
     finally:
         if own_sam:
             sam.close()  # release SAM before loading MoGe on the same GPU
-    moge = geometry_backend or MoGe3Backend(moge_checkpoint, device=device,
+    moge = geometry_backend or ({"2": MoGe2Backend, "3": MoGe3Backend}[moge_version])(moge_checkpoint, device=device,
         resolution_level=resolution_level, refine_steps=refine_steps, fov_x=fov_x)
     return target, parts, moge.estimate(rgb)
 
@@ -74,7 +76,7 @@ def _external_infer(python, rgb, config):
             geometry = MonocularGeometry(depth=arrays["depth"], points_camera=arrays["points"],
                 intrinsics=arrays["intrinsics"], valid_mask=arrays["valid"],
                 normal=arrays["normal"] if "normal" in arrays else None,
-                model_name="MoGe", model_version="3", scale_is_metric=True,
+                model_name="MoGe", model_version=config.get("moge_version", "3"), scale_is_metric=True,
                 metadata=metadata["geometry"])
         return target, parts, geometry
 
@@ -83,7 +85,7 @@ def prepare_photo_reference(image_path, out_dir, *, prompt, moge_checkpoint,
                             sam_checkpoint=None, part_prompts=None, instance_index=None,
                             device="cuda", threshold=0.5, resolution_level=9, refine_steps=3,
                             fov_x=None, max_side=1024, scale_anchor=None, known_distance_m=None,
-                            inference_python=None, segmentation_backend=None, geometry_backend=None):
+                            inference_python=None, segmentation_backend=None, geometry_backend=None, moge_version="3"):
     """Run perception once; reuse bundle.json in evaluate/align/export-blender.
 
     World +Z is image-up, +X is image-right, +Y is camera-forward. The selected
@@ -113,7 +115,7 @@ def prepare_photo_reference(image_path, out_dir, *, prompt, moge_checkpoint,
     h, w = rgb.shape[:2]
     config = dict(prompt=prompt, part_prompts=parts, sam_checkpoint=sam_checkpoint,
                   moge_checkpoint=moge_checkpoint, device=device, threshold=threshold,
-                  resolution_level=resolution_level, refine_steps=refine_steps, fov_x=fov_x)
+                  resolution_level=resolution_level, refine_steps=refine_steps, fov_x=fov_x, moge_version=moge_version)
     if inference_python:
         if segmentation_backend is not None or geometry_backend is not None:
             raise ValueError("injected backends cannot be combined with inference_python")
@@ -206,7 +208,7 @@ def prepare_photo_reference(image_path, out_dir, *, prompt, moge_checkpoint,
     dimensions = {"source": "predicted_visible_surface_AABB", "units": "m",
                   "complete_object_dimensions": False, "extent_xyz": (high-low).tolist(),
                   "bounds_world": [world.min(axis=0).tolist(), world.max(axis=0).tolist()]}
-    metadata = {"source": "sam3_moge3", "image_sha256": hashlib.sha256(Path(image_path).read_bytes()).hexdigest(),
+    metadata = {"source": "sam3_moge" + geometry.model_version, "image_sha256": hashlib.sha256(Path(image_path).read_bytes()).hexdigest(),
                 "original_oriented_size": list(original_size), "processed_size": [w, h],
                 "segmentation": target_meta, "parts": part_meta,
                 "geometry": {"model": geometry.model_name, "version": geometry.model_version,
@@ -229,7 +231,7 @@ def prepare_photo_reference(image_path, out_dir, *, prompt, moge_checkpoint,
         depth_path="depth.npy", normal_path="normal.npy" if normal is not None else None,
         points_camera_path="points_camera.npy", geometry_valid_path="geometry_valid.npy",
         part_mask_paths={name: f"part_{name}.png" for name in part_masks}, source="monocular",
-        metadata={"segmentation_source": "sam3", "geometry_source": "moge3"})],
+        metadata={"segmentation_source": "sam3", "geometry_source": "moge" + geometry.model_version})],
         text_spec={"description": prompt}, pointcloud_path="visible_points.ply", metadata=metadata)
     bundle.save(out / "bundle.json")
     return {"bundle": str(out / "bundle.json"), "perception": str(out / "perception.json"),

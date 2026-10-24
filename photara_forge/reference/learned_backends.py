@@ -5,6 +5,7 @@ not import torch, download weights, or allocate GPU memory.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -57,7 +58,7 @@ class Sam3Backend:
             self._model = build_sam3_image_model(**kwargs).eval()
             self._processor = Sam3Processor(self._model, device=self.device,
                                            confidence_threshold=self.threshold)
-        with torch.inference_mode():
+        with torch.inference_mode(), (torch.autocast("cuda", dtype=torch.bfloat16) if self.device.startswith("cuda") else nullcontext()):
             if self._rgb is not rgb:
                 self._state = self._processor.set_image(Image.fromarray(rgb))
                 self._rgb = rgb
@@ -117,4 +118,31 @@ class MoGe3Backend:
             metadata={"checkpoint": self.checkpoint, "intrinsics_normalized": True,
                       "pixel_centres": "half-pixel", "resolution_level": self.resolution_level,
                       "refine_steps": self.refine_steps, "fov_x": self.fov_x,
+                      "confidence_available": False, "pose_estimated": False})
+
+
+class MoGe2Backend(MoGe3Backend):
+    """MoGe 2 inference without the MoGe 3 sparse-refinement dependency."""
+
+    def estimate(self, rgb: np.ndarray) -> MonocularGeometry:
+        import torch
+        from moge.model.v2 import MoGeModel
+        # SAM enables TF32 globally; projection checks require full matmul precision.
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        if self._model is None:
+            self._model = MoGeModel.from_pretrained(self.checkpoint).to(self.device).eval()
+        image = torch.from_numpy(np.ascontiguousarray(rgb)).to(
+            device=self.device, dtype=torch.float32).permute(2, 0, 1) / 255.0
+        with torch.inference_mode():
+            result = self._model.infer(image, resolution_level=self.resolution_level,
+                                      fov_x=self.fov_x, use_fp16=False)
+        return MonocularGeometry(
+            depth=as_numpy(result["depth"]), points_camera=as_numpy(result["points"]),
+            valid_mask=as_numpy(result["mask"]).astype(bool) if "mask" in result else None,
+            normal=as_numpy(result["normal"]) if "normal" in result else None,
+            intrinsics=as_numpy(result["intrinsics"]), model_name="MoGe", model_version="2",
+            scale_is_metric=True,
+            metadata={"checkpoint": self.checkpoint, "intrinsics_normalized": True,
+                      "pixel_centres": "half-pixel", "resolution_level": self.resolution_level,
                       "confidence_available": False, "pose_estimated": False})

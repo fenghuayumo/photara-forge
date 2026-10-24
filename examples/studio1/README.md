@@ -1,0 +1,52 @@
+# Studio1 scene reproduction
+
+This example records the agent-directed single-image laboratory reconstruction.
+It is specific to the 991 x 736 studio1 photo; it is not a general scene planner.
+Supply the photo yourself. Model weights and generated assets are not committed.
+
+From the repository root in PowerShell:
+
+```powershell
+$env:PHOTARA_REFERENCE_IMAGE = 'C:\path\to\studio1.png'
+$env:PHOTARA_SCENE_OUT = 'outputs/studio1_scene'
+$env:PHOTARA_REFERENCE_DIR = 'outputs/studio1_moge2_reference'
+
+python -m photara_forge prepare-photo --image $env:PHOTARA_REFERENCE_IMAGE `
+  --prompt 'laboratory island workbench' --moge-version 2 `
+  --sam-checkpoint 'C:\models\sam3.pt' --moge-checkpoint 'C:\models\moge2-model.pt' `
+  --out $env:PHOTARA_REFERENCE_DIR --max-side 768 --resolution-level 6
+
+python examples/studio1/fit_camera.py
+python examples/studio1/build_recipe.py
+& 'C:\path\to\blender.exe' -b --factory-startup --python-exit-code 1 `
+  --python examples/studio1/build_blender.py
+python examples/studio1/validate_scene.py
+& 'C:\path\to\blender.exe' -b --factory-startup --python-exit-code 1 `
+  --python examples/studio1/check_delivery.py
+```
+
+The output contains `laboratory.blend`, furniture-only `laboratory.glb`, full
+geometry `laboratory.obj`, `scene.json`, reference and overview renders, mesh
+audits and validation reports. The reference image is packed into the blend.
+Regeneration replaces files in the selected output folder; use a new folder to
+preserve earlier versions. Validation expects the 768 x 570 processed reference.
+
+Recorded result: 205 parts, 15,472 base triangles; main island visible silhouette
+IoU 0.784, six manually chosen corner reprojection RMSE 1.56 pixels. Individual
+meshes pass closed-boundary, manifold, degenerate-face and winding checks.
+The blend reopened and furniture GLB reimported with 169 mesh objects.
+
+Known limitations and next corrections:
+
+- Overall scene is close in layout but remains an approximation. Material and
+  lighting, shelf dimensions/supports, exhaust hood orientation, stool visibility
+  and local fixture shapes need further reference comparison.
+- Island IoU does not meet the strict 0.90 gate; report status is `needs_review`.
+  Only the island has a SAM mask, so this is not a whole-scene score.
+- The 2.4 m island front width is an arbitrary scale assumption. Camera fitting
+  uses manually selected corners and a MoGe-derived focal prior; fitted corners
+  are not held-out validation. No exact metric recovery is claimed.
+- Hidden surfaces and room layout are inferred. Mesh integrity does not certify
+  inter-part intersections, attachment or structural strength.
+- This run was directed by the current agent, using exported meshes and Blender
+  inspection. It does not demonstrate an autonomous external vision backend.
