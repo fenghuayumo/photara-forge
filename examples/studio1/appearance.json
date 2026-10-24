@@ -1,0 +1,254 @@
+{
+  "blend": "../../outputs/studio1_scene/laboratory.blend",
+  "reference": "../../outputs/studio1_scene/reference_photo.png",
+  "regions": [
+    {
+      "name": "cabinet_front",
+      "polygon": [
+        [
+          345,
+          530
+        ],
+        [
+          465,
+          550
+        ],
+        [
+          465,
+          607
+        ],
+        [
+          345,
+          575
+        ]
+      ],
+      "erode": 1,
+      "weight": 1
+    },
+    {
+      "name": "cabinet_left",
+      "polygon": [
+        [
+          278,
+          470
+        ],
+        [
+          310,
+          478
+        ],
+        [
+          310,
+          586
+        ],
+        [
+          278,
+          575
+        ]
+      ],
+      "erode": 1,
+      "weight": 1
+    },
+    {
+      "name": "countertop",
+      "polygon": [
+        [
+          611,
+          433
+        ],
+        [
+          656,
+          441
+        ],
+        [
+          635,
+          452
+        ],
+        [
+          593,
+          442
+        ]
+      ],
+      "erode": 1,
+      "weight": 1
+    },
+    {
+      "name": "wall",
+      "polygon": [
+        [
+          622,
+          80
+        ],
+        [
+          692,
+          80
+        ],
+        [
+          692,
+          145
+        ],
+        [
+          622,
+          145
+        ]
+      ],
+      "erode": 1,
+      "weight": 1
+    },
+    {
+      "name": "red_elbow",
+      "polygon": [
+        [
+          842,
+          98
+        ],
+        [
+          854,
+          98
+        ],
+        [
+          854,
+          111
+        ],
+        [
+          842,
+          111
+        ]
+      ],
+      "erode": 1,
+      "weight": 1
+    }
+  ],
+  "parameters": [
+    {
+      "kind": "scene",
+      "property": "exposure",
+      "values": [
+        -1.0,
+        -1.35,
+        -0.8
+      ],
+      "bounds": [
+        -2,
+        0
+      ]
+    },
+    {
+      "kind": "material",
+      "property": "Base Color",
+      "values": [
+        [
+          0.32,
+          0.37,
+          0.35,
+          1
+        ],
+        [
+          0.43,
+          0.48,
+          0.46,
+          1
+        ],
+        [
+          0.5,
+          0.55,
+          0.53,
+          1
+        ]
+      ],
+      "bounds": [
+        0,
+        1
+      ],
+      "name": "cabinet"
+    },
+    {
+      "kind": "material",
+      "property": "Base Color",
+      "values": [
+        [
+          0.009,
+          0.014,
+          0.011,
+          1
+        ],
+        [
+          0.025,
+          0.032,
+          0.026,
+          1
+        ]
+      ],
+      "bounds": [
+        0,
+        1
+      ],
+      "name": "slate"
+    },
+    {
+      "kind": "material",
+      "property": "Roughness",
+      "values": [
+        0.5,
+        0.65
+      ],
+      "bounds": [
+        0,
+        1
+      ],
+      "name": "slate"
+    },
+    {
+      "kind": "material",
+      "property": "Base Color",
+      "values": [
+        [
+          0.28,
+          0.001,
+          0.002,
+          1
+        ],
+        [
+          0.48,
+          0.002,
+          0.003,
+          1
+        ]
+      ],
+      "bounds": [
+        0,
+        1
+      ],
+      "name": "red"
+    },
+    {
+      "kind": "world",
+      "property": "Strength",
+      "values": [
+        0.25,
+        0.35
+      ],
+      "bounds": [
+        0,
+        2
+      ]
+    },
+    {
+      "kind": "light",
+      "property": "energy",
+      "values": [
+        300,
+        450
+      ],
+      "bounds": [
+        0,
+        1000
+      ],
+      "name": "Window fill"
+    }
+  ],
+  "max_candidates": 20,
+  "rounds": 1,
+  "samples": 32,
+  "min_improvement": 0.02,
+  "max_region_regression": 1.2
+}

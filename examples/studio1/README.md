@@ -50,3 +50,21 @@ Known limitations and next corrections:
   inter-part intersections, attachment or structural strength.
 - This run was directed by the current agent, using exported meshes and Blender
   inspection. It does not demonstrate an autonomous external vision backend.
+
+## Appearance pass
+
+Copy the original-sized studio1 photo to
+`outputs/studio1_scene/reference_photo.png`, then run:
+
+```powershell
+photara-forge appearance-align --config examples/studio1/appearance.json `
+  --out outputs/studio1_appearance --blender 'C:\path\to\blender.exe'
+```
+
+The supplied config selects manually matched cabinet, countertop, wall and red
+elbow interior regions. These are fixed image regions, not automatically matched
+semantic masks. Geometry, camera and resolution remain fixed. The config tests
+exposure, cabinet/worktop/red base colors, worktop roughness, environment strength
+and window-fill energy. It preserves the input blend and writes a new winning
+scene and regional diagnostics. The search is an image-matching appearance pass;
+review the whole scene and an alternate view before accepting the materials.

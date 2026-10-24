@@ -14,6 +14,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Reference-conditioned geometry verification for Blender agents",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+    appearance = subparsers.add_parser("appearance-align", help="Optimize appearance with fixed geometry and camera")
+    appearance.add_argument("--config", required=True, help="Regional appearance search JSON")
+    appearance.add_argument("--out", required=True, help="New or empty output folder")
+    appearance.add_argument("--blender", default=None)
     photo = subparsers.add_parser("prepare-photo", help="Generate SAM 3 / MoGe-3 reference bundle")
     photo.add_argument("--image", required=True)
     photo.add_argument("--out", required=True)
@@ -183,6 +187,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "appearance-align":
+        from photara_forge.appearance.optimize import run_appearance
+        result = run_appearance(args.config, args.out, blender=args.blender)
+        print(json.dumps(result, indent=2))
+        return 0
     if args.command == "visual-align":
         from photara_forge.agent.visual_loop import run_visual_alignment
         result = run_visual_alignment(args.scene, args.reference, args.out,
