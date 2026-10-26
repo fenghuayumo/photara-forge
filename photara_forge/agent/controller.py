@@ -333,7 +333,7 @@ class GeometryAgentController:
         self, scene: SceneGraph, report: EvaluationReport
     ) -> list[str]:
         violations = scene.validate()
-        if scene.spatial_constraints:
+        if scene.spatial_constraints or scene.metadata.get('required_supports'):
             spatial = report.spatial
             if spatial.get("status") != "passed":
                 violations.append("spatial_constraints_not_passed")

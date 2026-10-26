@@ -134,6 +134,7 @@ def main():
     world_geometry = {}
     graph = bpy.context.evaluated_depsgraph_get()
     names = {c[k] for c in request.get('spatial_constraints', []) for k in ['source', 'target']}
+    names.update(request.get('required_supports', []))
     for name in names:
         obj = scene.objects.get(name)
         if obj is not None and obj.type == 'MESH':

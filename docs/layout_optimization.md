@@ -41,6 +41,13 @@ solver. Shape refinement and appearance fitting remain separate stages.
 
 ## Scene declaration
 
+Declare `metadata.required_supports` in a SceneGraph, or `required_supports` in
+an appearance configuration, as the list of objects that must have an explicit
+`supported_by_plane` constraint. Missing declarations fail the support coverage
+check; declared but failing contacts also fail the spatial gate. Declare both
+carcass-to-plinth and plinth-to-floor links. An omitted inventory remains
+`unverified` for support coverage even if the supplied contact checks pass.
+
 Room furniture can be initialized with the explicit upright wall placement
 helper in `photara_forge.scene.placement.place_against_wall`. It returns one
 rigid/uniform-scale transform for an assembly, preserving its internal geometry

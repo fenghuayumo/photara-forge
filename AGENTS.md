@@ -34,5 +34,17 @@ and furniture jointly, preserve internal assembly transforms, and verify actual
 evaluated Blender vertices after layout. Provide a top inspection view for wall
 contacts when the reference-camera image hides the gap.
 
+Declare required_supports for every modeled module that must have support. A
+passing subset of contact constraints does not establish support completeness.
+Check each module-to-plinth and plinth-to-floor link; missing declarations must
+fail coverage. Passing declared coverage still does not prove that the agent
+identified every necessary support or certify physical stability.
+
+Support repairs must also match the reference morphology: determine whether the
+photo shows feet, a frame, a plinth or wall suspension before adding geometry.
+Do not fill a gap with an arbitrary solid block to satisfy contact checks.
+Recheck the supported cabinet's own height and door proportions first; passing
+support contact is not evidence that the chosen support shape is correct.
+
 A render succeeding, a search exhausting its budget, or one image metric passing
 does not establish overall completion. Report remaining failed checks plainly.

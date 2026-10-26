@@ -22,7 +22,8 @@ def audit_scene_spatial(scene, meshes):
                 *np.deg2rad(transform['rotation_euler_deg']), axes='sxyz')[:3, :3]
             spec[role + '_normal_world'] = _unit(rotation @ (_unit(spec[key]) / scale)).tolist()
     result = audit_spatial_constraints(
-        {name: mesh.vertices for name, mesh in meshes.items()}, constraints)
+        {name: mesh.vertices for name, mesh in meshes.items()}, constraints,
+        required_supports=scene.metadata.get('required_supports', []))
     result['units'] = scene.units
     return result
 
@@ -59,14 +60,19 @@ def _face(vertices, normal, side):
     return points, limit
 
 
-def audit_spatial_constraints(objects, constraints):
+def audit_spatial_constraints(objects, constraints, *, required_supports=None):
     """Objects map names to evaluated world vertices in a shared unit system.
 
     Normals are explicit world directions, independent of image-space fitting.
     Face normals must identify planar support faces; arbitrary curved contact is
     deliberately unresolved rather than inferred from axis-aligned bounds.
     """
-    if not constraints:
+    required_supports = [] if required_supports is None else required_supports
+    if (not isinstance(required_supports, list)
+            or any(not isinstance(n, str) or not n for n in required_supports)
+            or len(set(required_supports)) != len(required_supports)):
+        raise ValueError('required_supports must contain unique object names')
+    if not constraints and not required_supports:
         return {'status': 'unverified', 'constraints': [], 'scope': 'No spatial contracts declared.'}
     if len({c['name'] for c in constraints}) != len(constraints):
         raise ValueError('spatial constraint names must be unique')
@@ -173,7 +179,17 @@ def audit_spatial_constraints(objects, constraints):
                         'thresholds': dict(distance_tolerance=tolerance,
                                            angle_tolerance_deg=angle_tolerance,
                                            min_contact_coverage=coverage)})
+    declared = {c['source'] for c in constraints if c['type'] == 'supported_by_plane'}
+    missing_supports = sorted(set(required_supports)-declared)
+    for name in missing_supports:
+        records.append({'name': 'missing_support:' + name, 'type': 'support_coverage',
+                        'source': name, 'status': 'unresolved',
+                        'reason': 'required object has no declared support constraint'})
     return {'status': 'passed' if all(r['status'] == 'passed' for r in records) else 'failed',
+            'support_coverage': {'required': required_supports,
+                                 'missing': missing_supports,
+                                 'status': 'passed' if required_supports and not missing_supports else
+                                           'failed' if missing_supports else 'unverified'},
             'constraints': records,
             'scope': 'Declared planar placement only; distances in blend world units. '
                      'No automatic transforms, strength, or arbitrary collision certification.'}
