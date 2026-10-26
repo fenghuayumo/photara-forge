@@ -21,6 +21,7 @@ def mesh_quality(mesh: trimesh.Trimesh) -> dict[str, Any]:
             "boundary_edges": 0,
             "degenerate_faces": 0,
             "connected_components": 0,
+            "zero_volume_shells": 0,
             "is_watertight": False,
             "is_winding_consistent": False,
             "volume": 0.0,
@@ -34,10 +35,19 @@ def mesh_quality(mesh: trimesh.Trimesh) -> dict[str, Any]:
     areas = 0.5 * np.linalg.norm(cross, axis=1)
     shells = list(mesh.split(only_watertight=False))
     components = len(shells)
-    shell_records = [dict(is_watertight=bool(shell.is_watertight),
-                          is_winding_consistent=bool(shell.is_winding_consistent),
-                          signed_volume=float(shell.volume) if shell.is_watertight else None)
-                     for shell in shells]
+    shell_records = []
+    for shell in shells:
+        closed = bool(shell.is_watertight)
+        volume = float(shell.volume) if closed else None
+        # A topologically closed mesh may still be a collapsed, coplanar prism.
+        tolerance = max(float(np.linalg.norm(shell.extents)) ** 3 * 1e-12, 1e-30)
+        singular = np.linalg.svd(shell.vertices-shell.vertices.mean(0), compute_uv=False)
+        # Float32 mesh interchange can perturb an exactly flat shell by a few
+        # ulps, producing a small nonzero signed volume. Detect that case too.
+        effectively_planar = len(singular) < 3 or singular[-1] <= singular[0]*1e-7
+        shell_records.append(dict(is_watertight=closed,
+            is_winding_consistent=bool(shell.is_winding_consistent), signed_volume=volume,
+            zero_volume=bool(closed and (abs(volume) <= tolerance or effectively_planar))))
     loose_vertices = len(vertices) - len(np.unique(faces))
     return {
         "vertex_count": int(len(vertices)),
@@ -48,6 +58,7 @@ def mesh_quality(mesh: trimesh.Trimesh) -> dict[str, Any]:
         "boundary_edges": int((edge_counts == 1).sum()),
         "degenerate_faces": int((areas < 1e-12).sum()),
         "connected_components": int(components),
+        "zero_volume_shells": sum(s['zero_volume'] for s in shell_records),
         "is_watertight": bool(mesh.is_watertight),
         "is_winding_consistent": bool(mesh.is_winding_consistent),
         "volume": float(abs(mesh.volume)) if mesh.is_watertight else None,
@@ -62,6 +73,7 @@ def aggregate_mesh_quality(parts: Mapping[str, trimesh.Trimesh]) -> dict[str, An
         "non_manifold_edges": sum(item["non_manifold_edges"] for item in per_part.values()),
         "boundary_edges": sum(item["boundary_edges"] for item in per_part.values()),
         "degenerate_faces": sum(item["degenerate_faces"] for item in per_part.values()),
+        "zero_volume_shells": sum(item["zero_volume_shells"] for item in per_part.values()),
         "connected_components": sum(
             item["connected_components"] for item in per_part.values()
         ),
@@ -93,6 +105,8 @@ def hard_constraint_violations(
         violations.append("non_manifold_edges")
     if quality.get("degenerate_faces", 0) > 0:
         violations.append("degenerate_faces")
+    if quality.get("zero_volume_shells", 0) > 0:
+        violations.append("zero_volume_shells")
     if quality.get("boundary_edges", 0) > 0:
         violations.append("open_boundary")
     if require_watertight and not quality.get("all_parts_watertight", False):

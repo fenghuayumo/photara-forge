@@ -271,3 +271,15 @@ def align_reference(scene_path, reference_path, out_dir, *, iterations=12):
     artifacts = _export_final(out, result.best_scene, result.best_report, result.to_dict())
     return {**result.to_dict(), 'artifacts': artifacts,
             'limitation': 'Single-view priors do not certify hidden geometry; initial scene must use the reference world frame.'}
+
+
+def align_reference_alternating(scene_path, reference_path, out_dir, *, config=None):
+    """Alternate shape and layout optimization in the reference world frame."""
+    from photara_forge.agent.alternating import align_alternating
+    from photara_forge.experiments import _validate_scene_reference_frame
+    from photara_forge.reference.bundle import ReferenceBundle
+    scene = SceneGraph.load(scene_path)
+    bundle = ReferenceBundle.load(reference_path)
+    _validate_scene_reference_frame(scene, bundle)
+    data = bundle.load_data(Path(reference_path).parent)
+    return align_alternating(scene, data, out_dir=out_dir, config=config)

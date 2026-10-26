@@ -12,6 +12,10 @@ from PIL import Image, ImageDraw
 
 from photara_forge.appearance.metrics import compare_regions
 from photara_forge.appearance.parts import load_mappings, read_object_indices, evaluate_mappings
+from photara_forge.appearance.material_priors import (
+    MATERIAL_INPUT_SIZES, normalize_material_priors, material_refinement_parameters,
+    guard_material_parameter,
+)
 from photara_forge.scene.spatial import audit_spatial_constraints
 from photara_forge.blender_backend.executor import find_blender_executable
 
@@ -22,7 +26,7 @@ def write(path, value):
 
 def validate_parameter(p):
     kind, prop = p['kind'], p['property']
-    allowed = {'material': {'Base Color': 4, 'Roughness': 1, 'Metallic': 1, 'Specular IOR Level': 1},
+    allowed = {'material': MATERIAL_INPUT_SIZES,
                'scene': {'exposure': 1}, 'world': {'Color': 4, 'Strength': 1},
                'light': {'energy': 1, 'color': 3, 'size': 1, 'location': 3, 'rotation_euler': 3}}
     if kind not in allowed or prop not in allowed[kind]:
@@ -44,11 +48,14 @@ def validate_parameter(p):
             raise ValueError('candidate must have finite numeric values with correct shape')
         if np.any(array < low) or np.any(array > high):
             raise ValueError('candidate outside declared bounds')
-        if prop in {'Base Color', 'Color', 'color', 'Roughness', 'Metallic', 'Specular IOR Level'}:
+        if prop in {'Base Color', 'Color', 'color', 'Roughness', 'Metallic', 'Specular IOR Level',
+                    'Transmission Weight', 'Coat Weight', 'Coat Roughness'}:
             if np.any(array < 0) or np.any(array > 1):
                 raise ValueError('color and surface values must be in 0..1')
         if prop in {'Strength', 'energy', 'size'} and np.any(array < 0):
             raise ValueError('light strength and size must be nonnegative')
+        if prop == 'IOR' and not 1 <= float(array) <= 3:
+            raise ValueError('IOR must be in 1..3')
 
 
 def judge_candidate(initial, best, candidate, minimum, tolerance):
@@ -74,11 +81,32 @@ def run_appearance(config_path, out_dir, *, blender=None):
     mappings = load_mappings(config, config_path.parent, reference.shape[:2]) if config.get('parts') else None
     if mappings is None:
         compare_regions(reference, reference, config['regions'])
-    params = config['parameters']
+    if config.get('material_assessments') and config.get('material_priors'):
+        raise ValueError('choose a material assessment file or inline material_priors')
+    assessment_source = None
+    assessment_data = config.get('material_priors', [])
+    if config.get('material_assessments'):
+        assessment_path = Path(resolve(config['material_assessments']))
+        assessment_data = json.loads(assessment_path.read_text(encoding='utf-8-sig'))
+        if isinstance(assessment_data, dict):
+            assessment_data = assessment_data['assessments']
+        assessment_source = {'path': str(assessment_path),
+            'sha256': hashlib.sha256(assessment_path.read_bytes()).hexdigest()}
+    priors = normalize_material_priors(assessment_data)
+    declared = config.get('parameters', [])
+    if not isinstance(declared, list):
+        raise ValueError('parameters must be a list')
+    declared_ids = [(p['kind'], p.get('name', ''), p['property']) for p in declared]
+    if len(set(declared_ids)) != len(declared_ids):
+        raise ValueError('duplicate parameters')
+    # Explicit search declarations override defaults for the same material input.
+    params = declared + [p for p in material_refinement_parameters(priors)
+        if (p['kind'], p.get('name', ''), p['property']) not in declared_ids]
     if not 1 <= len(params) <= 64:
         raise ValueError('provide 1..64 parameters')
     for p in params:
         validate_parameter(p)
+        guard_material_parameter(p, priors)
     ids = [(p['kind'], p.get('name', ''), p['property']) for p in params]
     if len(set(ids)) != len(ids):
         raise ValueError('duplicate parameters')
@@ -99,6 +127,11 @@ def run_appearance(config_path, out_dir, *, blender=None):
         raise ValueError('output must be new or empty')
     out.mkdir(parents=True, exist_ok=True)
     write(out/'config.json', config)
+    write(out/'material_assessments.json', {'source': 'agent_visual_assessment',
+        'source_file': assessment_source,
+        'assessments': priors, 'parameters': params,
+        'scope': 'Visual material hypotheses with category-constrained PBR refinement; '
+                 'SAM masks are localization evidence, not material ground truth.'})
     Image.fromarray(reference).save(out/'reference.png')
     source_hash = hashlib.sha256(Path(blend).read_bytes()).hexdigest()
     write(out/'inputs.json', dict(blend=blend, blend_sha256=source_hash,
@@ -107,12 +140,13 @@ def run_appearance(config_path, out_dir, *, blender=None):
     worker = Path(__file__).with_name('blender_worker.py')
     visibility_hash = None
 
-    def render(directory, state, fingerprint=None, save=False):
+    def render(directory, state, fingerprint=None, save=False, initialize=True):
         nonlocal visibility_hash
         directory.mkdir()
         if hashlib.sha256(Path(blend).read_bytes()).hexdigest() != source_hash:
             raise ValueError('source blend changed during search')
         request = dict(blend=blend, state=list(state.values()), fingerprint=fingerprint,
+                       material_priors=priors if initialize else [],
                        spatial_constraints=config.get('spatial_constraints', []),
                        samples=samples, render=str(directory/'render.png'),
                        receipt=str(directory/'receipt.json'),
@@ -159,6 +193,10 @@ def run_appearance(config_path, out_dir, *, blender=None):
         write(directory/'report.json', report)
         return report, receipt['fingerprint']
 
+    pre_initialization = None
+    if priors:
+        pre_initialization, _ = render(out/'before_material_initialization', {},
+                                        save=True, initialize=False)
     best, fingerprint = render(out/'initial', {}, save=True)
     initial = best
     state = {}
@@ -209,6 +247,9 @@ def run_appearance(config_path, out_dir, *, blender=None):
                   stop_reason=stop, initial=initial, final=best, state=list(state.values()),
                   candidates=len(history), accepted=sum(r['accepted'] for r in history),
                   failed_candidates=sum('error' in r for r in history),
+                  material_initialization={'status': 'applied' if priors else 'not_requested',
+                      'assessments': priors, 'before': pre_initialization,
+                      'initialized_loss': initial['loss']},
                   fingerprint=fingerprint, scope='Regional appearance improvement; visual review still required.')
     write(out/'result.json', result)
     # Full-frame and regional comparisons remain usable without the original run.

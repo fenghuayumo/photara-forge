@@ -641,6 +641,11 @@ replay verification. Scalar backtracking does not interpolate topology plans.
 
 ## Fixed-geometry appearance iteration
 
+Agent-authored material hypotheses can now initialize per-surface PBR categories
+before bounded appearance refinement. See [material assessment and refinement](docs/material_appearance.md)
+for glass/metal/coating presets, visual evidence, object bindings, category guards
+and execution order. SAM masks localize surfaces; the agent supplies material hypotheses.
+
 `appearance-align` optimizes an existing Blender scene against a same-resolution
 reference photo. It modifies only declared material inputs, exposure, world
 background and lights. Every trial reopens the source blend and applies the full
@@ -809,6 +814,12 @@ these diagnostics separately from shading. Fine surface grooves, reflection
 edges and texture are not automatically certified as geometry by these checks.
 
 ## Spatial placement contracts
+
+For joint reference-conditioned object placement, use `layout-align`; see
+[layout optimization](docs/layout_optimization.md) for the research basis,
+SceneGraph relation schema, bounded transform variables, and acceptance scope.
+Use `alternating-align` to alternate part shape refinement and layout repair
+with shared scene-level acceptance, rollback and per-round checkpoints.
 
 Image agreement does not certify assembly or room placement. Declare
 `spatial_constraints` in `evaluate-parts` or `appearance-align` configs to audit

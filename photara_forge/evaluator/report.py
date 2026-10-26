@@ -31,6 +31,7 @@ from photara_forge.reference.image_analyzer import mask_stats
 from photara_forge.renderer.software import RenderResult, render_meshes
 from photara_forge.scene.geometry import build_scene_meshes, compose_scene_mesh
 from photara_forge.scene.graph import SceneGraph
+from photara_forge.scene.spatial import audit_scene_spatial
 
 METRIC_VERSION = "mvp-0.1"
 
@@ -47,6 +48,7 @@ class EvaluationReport:
     candidate_repairs: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    spatial: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +62,7 @@ class EvaluationReport:
             "candidate_repairs": _json_safe(copy.deepcopy(self.candidate_repairs)),
             "warnings": list(self.warnings),
             "metadata": _json_safe(copy.deepcopy(self.metadata)),
+            "spatial": _json_safe(copy.deepcopy(self.spatial)),
         }
 
     @classmethod
@@ -75,6 +78,7 @@ class EvaluationReport:
             candidate_repairs=list(data.get("candidate_repairs", [])),
             warnings=list(data.get("warnings", [])),
             metadata=dict(data.get("metadata", {})),
+            spatial=dict(data.get("spatial", {})),
         )
 
     def save(self, path: str | Path) -> Path:
@@ -272,6 +276,7 @@ def evaluate_scene(
     metrics["part_iou_min"] = min(part_means.values()) if part_means else None
     metrics["mesh_non_manifold_edges"] = mesh_quality["non_manifold_edges"]
     metrics["mesh_degenerate_faces"] = mesh_quality["degenerate_faces"]
+    metrics["mesh_zero_volume_shells"] = mesh_quality["zero_volume_shells"]
     metrics["mesh_all_watertight"] = mesh_quality["all_parts_watertight"]
     metrics["mesh_connected_components"] = mesh_quality["connected_components"]
 
@@ -327,6 +332,7 @@ def evaluate_scene(
             "single-view evaluation cannot reveal hidden-side errors; keep held-out views"
         )
     report = EvaluationReport(
+        spatial=audit_scene_spatial(scene, meshes),
         scene_version=scene.version_label,
         camera_set_id=camera_set_id,
         metrics=metrics,
@@ -438,7 +444,8 @@ def _build_part_records(
                 record["chamfer_distance"] = surface["chamfer_distance"]
                 record["surface_distance_p95"] = surface["p95_distance"]
                 record["surface_coverage"] = surface["coverage"]
-        if not record["mesh"].get("is_watertight", False):
+        if (not record["mesh"].get("is_watertight", False)
+                or record["mesh"].get("zero_volume_shells", 0) > 0):
             record["error_type"] = "mesh_quality"
         elif record["silhouette_iou_mean"] is not None and record["silhouette_iou_mean"] < 0.85:
             record["error_type"] = "silhouette_mismatch"

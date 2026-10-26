@@ -1,6 +1,8 @@
 import itertools
 import numpy as np
 from photara_forge.scene.spatial import audit_spatial_constraints
+import pytest
+from photara_forge.scene.spatial import spatial_penalty
 
 
 def box(low,high):
@@ -50,3 +52,20 @@ def test_missing_objects_and_missing_rules_never_pass():
     assert report['status']=='failed'
     assert report['constraints'][0]['status']=='unresolved'
     assert audit_spatial_constraints(objects,[])['status']=='unverified'
+
+
+def test_directional_clearance_catches_overlap_and_respects_axis():
+    objects = {'a': box([1, 0, 0], [2, 1, 1]), 'b': box([0, 0, 0], [.8, 1, 1])}
+    rule = dict(name='gap', type='clearance_along_axis', source='a', target='b',
+                axis_world=[1, 0, 0], min_clearance=.1)
+    report = audit_spatial_constraints(objects, [rule])
+    assert report['status'] == 'passed'
+    objects['a'] -= [.5, 0, 0]
+    report = audit_spatial_constraints(objects, [rule])
+    assert report['status'] == 'failed'
+    assert report['constraints'][0]['signed_clearance'] == pytest.approx(-.3)
+    assert spatial_penalty(report) > 0
+    assert spatial_penalty(report, distance_scale=2) == pytest.approx(spatial_penalty(report)/4)
+    rule['axis_world'] = [0, 0, 0]
+    with pytest.raises(ValueError):
+        audit_spatial_constraints(objects, [rule])

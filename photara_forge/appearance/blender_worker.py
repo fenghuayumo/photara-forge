@@ -7,6 +7,56 @@ import sys
 
 import bpy
 
+# This file also runs as a standalone Blender script outside the project Python.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from photara_forge.appearance.material_priors import (
+    MATERIAL_INPUT_SIZES, normalize_material_priors, guard_material_action,
+)
+
+
+def initialize_materials(assessments):
+    priors = normalize_material_priors([
+        {k: v for k, v in p.items() if k != 'assessment_status'} for p in assessments])
+    # Validate every binding before modifying any shader or material slot.
+    for prior in priors:
+        for name in prior['objects']:
+            obj = bpy.context.scene.objects.get(name)
+            if obj is None or obj.type not in {'MESH', 'CURVE', 'SURFACE', 'META', 'FONT'}:
+                raise ValueError('unknown material surface object: ' + name)
+            if len(obj.data.materials) > 1:
+                raise ValueError('split mixed-material objects into explicit surface bindings: ' + name)
+        material = bpy.data.materials.get(prior['material_name'])
+        if material is not None:
+            for obj in bpy.context.scene.objects:
+                if obj.name not in prior['objects'] and any(s.material == material for s in obj.material_slots):
+                    raise ValueError('material prior would change an unassigned object: ' + obj.name)
+    for prior in priors:
+        material = bpy.data.materials.get(prior['material_name']) or bpy.data.materials.new(prior['material_name'])
+        material.use_nodes = True
+        nodes = material.node_tree.nodes
+        nodes.clear()
+        shader = nodes.new('ShaderNodeBsdfPrincipled')
+        output = nodes.new('ShaderNodeOutputMaterial')
+        material.node_tree.links.new(shader.outputs['BSDF'], output.inputs['Surface'])
+        for prop, value in prior['initial'].items():
+            if prop not in shader.inputs:
+                raise ValueError('Blender does not support material input: ' + prop)
+            shader.inputs[prop].default_value = value
+        material.diffuse_color = prior['initial']['Base Color']
+        material['photara_material_category'] = prior['category']
+        material['photara_visual_confidence'] = prior['confidence']
+        material['photara_visual_evidence'] = json.dumps(prior['evidence'])
+        material['photara_part_id'] = prior['part_id']
+        for name in prior['objects']:
+            obj = bpy.context.scene.objects[name]
+            if obj.data.users > 1:
+                obj.data = obj.data.copy()
+            obj.data.materials.clear()
+            obj.data.materials.append(material)
+    return [{'id': p['id'], 'part_id': p['part_id'], 'objects': p['objects'],
+             'material_name': p['material_name'], 'category': p['category'],
+             'confidence': p['confidence']} for p in priors]
+
 
 def fingerprint(scene):
     """Hash evaluated geometry and non-light transforms, plus the active camera."""
@@ -41,7 +91,7 @@ def fingerprint(scene):
 def apply(action):
     kind, prop, value = action['kind'], action['property'], action['value']
     if kind == 'material':
-        if prop not in {'Base Color', 'Roughness', 'Metallic', 'Specular IOR Level'}:
+        if prop not in MATERIAL_INPUT_SIZES:
             raise ValueError('unsupported material property')
         mat = bpy.data.materials[action['name']]
         principled = [n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED']
@@ -73,7 +123,9 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=request['blend'])
     scene = bpy.context.scene
     before = fingerprint(scene)
+    material_bindings = initialize_materials(request.get('material_priors', []))
     for action in request['state']:
+        guard_material_action(action, material_bindings)
         apply(action)
     bpy.context.view_layer.update()
     after = fingerprint(scene)
@@ -141,6 +193,7 @@ def main():
         scene.render.filepath = request['object_ids']
         bpy.ops.render.render(write_still=True)
     Path(request['receipt']).write_text(json.dumps({'fingerprint': after,
+        'material_initialization': material_bindings,
         'state': request['state'], 'render': request['render'],
         'object_ids': ids, 'object_palette': palette,
         'world_geometry': world_geometry,

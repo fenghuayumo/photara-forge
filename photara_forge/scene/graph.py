@@ -141,6 +141,7 @@ class SceneGraph:
     units: str = "m"
     up_axis: str = "Z"
     metadata: dict[str, Any] = field(default_factory=dict)
+    spatial_constraints: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for part_id, part in self.parts.items():
@@ -193,6 +194,7 @@ class SceneGraph:
             "units": self.units,
             "up_axis": self.up_axis,
             "metadata": copy.deepcopy(self.metadata),
+            "spatial_constraints": copy.deepcopy(self.spatial_constraints),
             "parts": {key: part.to_dict() for key, part in self.parts.items()},
         }
 
@@ -205,6 +207,7 @@ class SceneGraph:
             units=str(data.get("units", "m")),
             up_axis=str(data.get("up_axis", "Z")),
             metadata=copy.deepcopy(data.get("metadata", {})),
+            spatial_constraints=copy.deepcopy(data.get("spatial_constraints", [])),
             parts={
                 key: PartNode.from_dict(value)
                 for key, value in data.get("parts", {}).items()

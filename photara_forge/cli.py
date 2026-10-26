@@ -14,12 +14,27 @@ def build_parser() -> argparse.ArgumentParser:
         description="Reference-conditioned geometry verification for Blender agents",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+    alternating = subparsers.add_parser("alternating-align", help="Alternate shape refinement and layout repair with scene-level rollback")
+    alternating.add_argument("--scene", required=True)
+    alternating.add_argument("--reference", required=True)
+    alternating.add_argument("--out", required=True)
+    alternating.add_argument("--rounds", type=int, default=4)
+    alternating.add_argument("--layout-evaluations", type=int, default=60)
+    alternating.add_argument("--shape-evaluations", type=int, default=60)
+    alternating.add_argument("--patience", type=int, default=2)
+    alternating.add_argument("--spatial-weight", type=float, default=10.)
+    layout = subparsers.add_parser("layout-align", help="Jointly optimize object transforms against reference views and spatial relations")
+    layout.add_argument("--scene", required=True)
+    layout.add_argument("--reference", required=True)
+    layout.add_argument("--out", required=True)
+    layout.add_argument("--max-evaluations", type=int, default=100)
+    layout.add_argument("--spatial-weight", type=float, default=10.)
     part_eval = subparsers.add_parser("evaluate-parts", help="Compare reference masks to Blender object IDs")
     part_eval.add_argument("--config", required=True)
     part_eval.add_argument("--out", required=True)
     part_eval.add_argument("--blender", default=None)
-    appearance = subparsers.add_parser("appearance-align", help="Optimize appearance with fixed geometry and camera")
-    appearance.add_argument("--config", required=True, help="Regional appearance search JSON")
+    appearance = subparsers.add_parser("appearance-align", help="Initialize typed PBR materials and refine appearance with fixed geometry and camera")
+    appearance.add_argument("--config", required=True, help="Part/region appearance JSON with optional agent material assessments")
     appearance.add_argument("--out", required=True, help="New or empty output folder")
     appearance.add_argument("--blender", default=None)
     photo = subparsers.add_parser("prepare-photo", help="Generate SAM 3 / MoGe-3 reference bundle")
@@ -191,6 +206,24 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "alternating-align":
+        from photara_forge.agent.alternating import AlternatingConfig
+        from photara_forge.pipeline import align_reference_alternating
+        result = align_reference_alternating(args.scene, args.reference, args.out,
+            config=AlternatingConfig(rounds=args.rounds, layout_evaluations=args.layout_evaluations,
+                shape_evaluations=args.shape_evaluations, patience=args.patience,
+                spatial_weight=args.spatial_weight))
+        print(json.dumps(result, indent=2))
+        return 0 if result['status'] == 'passed' else 1
+    if args.command == "layout-align":
+        from photara_forge.agent.layout import optimize_layout
+        from photara_forge.datasets.fixtures import load_reference_bundle
+        from photara_forge.scene.graph import SceneGraph
+        _, reference, _, _ = load_reference_bundle(args.reference)
+        result = optimize_layout(SceneGraph.load(args.scene), reference, out_dir=args.out,
+            max_evaluations=args.max_evaluations, spatial_weight=args.spatial_weight)
+        print(json.dumps(result, indent=2))
+        return 0 if result['status'] == 'passed' else 1
     if args.command == "evaluate-parts":
         from photara_forge.appearance.parts import run_part_evaluation
         print(json.dumps(run_part_evaluation(args.config, args.out, blender=args.blender), indent=2))

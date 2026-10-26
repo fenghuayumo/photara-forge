@@ -333,6 +333,15 @@ class GeometryAgentController:
         self, scene: SceneGraph, report: EvaluationReport
     ) -> list[str]:
         violations = scene.validate()
+        if scene.spatial_constraints:
+            spatial = report.spatial
+            if spatial.get("status") != "passed":
+                violations.append("spatial_constraints_not_passed")
+                violations.extend(
+                    "spatial:" + item["name"] + ":" + item["status"]
+                    for item in spatial.get("constraints", [])
+                    if item["status"] != "passed"
+                )
         violations.extend(
             hard_constraint_violations(
                 report.mesh_checks,
@@ -348,6 +357,8 @@ class GeometryAgentController:
         violations: list[str],
         best_score: float,
         candidate_score: float,
+        *,
+        require_improvement: bool = True,
     ) -> tuple[bool, str]:
         if not np.isfinite(candidate_score):
             return False, "nonfinite candidate score"
@@ -400,7 +411,7 @@ class GeometryAgentController:
                     f"normal error regressed ({candidate_normal:.2f} > {allowed:.2f} deg)",
                 )
 
-        if candidate_score < best_score + self.config.min_improvement:
+        if require_improvement and candidate_score < best_score + self.config.min_improvement:
             return (
                 False,
                 f"insufficient improvement ({candidate_score:.4f} vs {best_score:.4f})",
