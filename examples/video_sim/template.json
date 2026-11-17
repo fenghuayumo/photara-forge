@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "scene_blend": "${DEMO_ROOT}/scene.blend",
+  "urdf": "${DEMO_ROOT}/robot.urdf",
+  "calibration": "${DEMO_ROOT}/calibration.json",
+  "robot": {"root_object": "Robot", "link_prefix": "Robot::"},
+  "timeline": {"fps": 30, "reference_camera": "head"},
+  "recording": {"joint_states": "${DEMO_ROOT}/joint_states.csv", "format": "csv", "timestamp_column": "timestamp_ns"},
+  "base_motion": {"path": "${DEMO_ROOT}/base.csv", "format": "csv"},
+  "placement": {"scale_provenance": "REPLACE: explain metric anchor, ground recovery and uncertainty"},
+  "cameras": [{"id": "head", "object": "Camera_head", "timestamps": "${DEMO_ROOT}/head_timestamps.csv", "frames_root": "${DEMO_ROOT}"}],
+  "bodies": [
+    {"id": "hand", "object": "Hand_Visual", "robot_link": "tool_link", "role": "kinematic", "collision": {"type": "mesh"}},
+    {"id": "prop", "object": "Prop", "role": "free", "mass_kg": 0.2, "requires_support": true, "collision": {"type": "convex_hull"}},
+    {"id": "support", "object": "Table", "role": "fixed", "collision": {"type": "convex_hull"}}
+  ],
+  "supports": [{"body": "prop", "support": "support", "tolerance_m": 0.005}],
+  "collision_exclusions": [],
+  "drives": [],
+  "planning": {"tasks": []},
+  "physics": {"hz": 300, "abd_shape_stiffness": 10000000000, "engine": {"gravity": [0, 0, -9.8], "friction_rate": 0.6}},
+  "acceptance": {"max_affine_strain": 0.03, "subframes": 4, "clearance_pairs": [{"body": "hand", "support": "support"}]},
+  "render": {"samples": 32, "crf": 17, "dlss5": {"enabled": false}},
+  "delivery": {"pack_simulation": true},
+  "runtime": {"blender": "${BLENDER_BIN}", "physics_python": "python", "threads": 8}
+}

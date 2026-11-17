@@ -1,0 +1,60 @@
+"""Prepare collision proxies while preserving original rendering geometry."""
+import itertools
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial import ConvexHull
+
+from .io import read_json, write_json
+
+
+def outward_hull(vertices):
+    hull = ConvexHull(vertices)
+    faces = hull.simplices.copy()
+    for i, face in enumerate(faces):
+        a, b, c = vertices[face]
+        if np.dot(np.cross(b-a, c-a), hull.equations[i, :3]) < 0:
+            faces[i] = face[[0, 2, 1]]
+    keep = np.unique(faces)
+    lookup = np.full(len(vertices), -1, dtype=int)
+    lookup[keep] = np.arange(len(keep))
+    return vertices[keep], lookup[faces].astype(np.int32)
+
+
+def create_collision(c, directory):
+    directory = Path(directory)
+    geometry = read_json(directory / "geometry.json")
+    arrays, report = {}, {}
+    for k, body in enumerate(c["bodies"]):
+        evidence = geometry["bodies"][body["id"]]
+        vertices, faces = np.array(evidence["vertices"]), np.array(evidence["faces"], dtype=np.int32)
+        spec = body.get("collision", {"type": "mesh"})
+        kind = spec.get("type", "mesh")
+        if kind == "box":
+            vertices = np.array(list(itertools.product(*zip(spec["min"], spec["max"]))))
+            vertices, faces = outward_hull(vertices)
+        elif kind == "convex_hull":
+            count = spec.get("support_samples")
+            if count:
+                count = int(count)
+                if count < 16:
+                    raise ValueError("convex_hull.support_samples must be >= 16")
+                j = np.arange(count); z = 1-2*(j+.5)/count; theta = j*2.399963229728653
+                d = np.column_stack([np.sqrt(1-z*z)*np.cos(theta), np.sqrt(1-z*z)*np.sin(theta), z])
+                vertices = vertices[np.unique(np.argmax(vertices @ d.T, axis=0))]
+            vertices, faces = outward_hull(vertices)
+        # Mesh proxies are accepted only if their signed volume is nonzero and
+        # every edge is used twice. Concave geometry is not silently convexified.
+        edge = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+        _, counts = np.unique(edge, axis=0, return_counts=True)
+        volume = np.einsum("ij,ij->i", vertices[faces[:, 0]], np.cross(vertices[faces[:, 1]], vertices[faces[:, 2]])).sum()/6
+        if not np.isfinite(volume) or abs(volume) < 1e-12 or np.any(counts != 2):
+            raise ValueError(f"Collision proxy {body['id']} must be a closed nonzero-volume manifold")
+        if volume < 0:
+            faces = faces[:, [0, 2, 1]]
+        arrays[f"v{k}"], arrays[f"f{k}"], arrays[f"T{k}"] = vertices, faces, np.array(evidence["matrix"])
+        report[body["id"]] = {"type": kind, "vertices": len(vertices), "triangles": len(faces),
+                               "volume_local": float(abs(volume)), "morphology_reviewed": False}
+    np.savez_compressed(directory / "collision.npz", **arrays)
+    write_json(directory / "collision.json", report)
+    return report

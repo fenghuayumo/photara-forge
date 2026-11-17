@@ -14,6 +14,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="Reference-conditioned geometry verification for Blender agents",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+    video_sim = subparsers.add_parser("video-sim", help="Run/resume timestamped robot-video replay and StiffGIPC contact simulation")
+    video_sim.add_argument("--config", required=True)
+    video_sim.add_argument("--out", required=True)
+    video_sim.add_argument("--resume", action="store_true")
+    video_stages = ("reference", "geometry", "planning", "physics", "retarget", "bake", "validation", "render", "acceptance")
+    video_sim.add_argument("--until", choices=video_stages)
+    video_sim.add_argument("--retry-from", choices=video_stages)
     alternating = subparsers.add_parser("alternating-align", help="Alternate shape refinement and layout repair with scene-level rollback")
     alternating.add_argument("--scene", required=True)
     alternating.add_argument("--reference", required=True)
@@ -206,6 +213,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "video-sim":
+        from photara_forge.video_sim import run_video_sim
+        result = run_video_sim(args.config, args.out, resume=args.resume,
+                               retry_from=args.retry_from, until=args.until)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0 if result["status"] in {"passed", "checkpointed"} else (2 if result["status"].startswith("awaiting_") else 1)
     if args.command == "alternating-align":
         from photara_forge.agent.alternating import AlternatingConfig
         from photara_forge.pipeline import align_reference_alternating

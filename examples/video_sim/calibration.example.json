@@ -1,0 +1,15 @@
+{
+  "units": "m",
+  "T_scene_ground": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],
+  "cameras": {
+    "head": {
+      "parent_link": "camera_link",
+      "image_size": [1280,720],
+      "K": [[600,0,640],[0,600,360],[0,0,1]],
+      "distortion_opencv": [0,0,0,0,0],
+      "T_link_optical": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],
+      "state_time_offset_s": 0.0
+    }
+  },
+  "note": "Illustrative placeholders only. Replace intrinsics, optical mount, ground and latency with reviewed calibration. OpenCV optical axes are +X right, +Y down, +Z forward."
+}

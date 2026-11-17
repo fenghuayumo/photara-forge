@@ -1,5 +1,16 @@
 # Photara Forge
 
+## Video-reference robot simulation
+
+`python -m photara_forge video-sim --config <demo.json> --out <new-run>`
+orchestrates synchronized reference frames, URDF replay/bounded IK, StiffGIPC
+contact simulation, coherent Blender animation baking, declared physical checks,
+multi-camera MP4 rendering and explicit visual acceptance. Supports resume and
+stage retries. See [the Chinese workflow guide](docs/video_simulation.md) and
+[configuration examples](examples/video_sim/template.json). New recordings need
+reviewed scene/camera/metric registration and measured joints or prepared motion;
+this is not an arbitrary RGB-to-robot-motion estimator.
+
 Reference-conditioned 3D modeling agent with a **closed-loop geometric
 verification** MVP for Blender-oriented workflows.
 
