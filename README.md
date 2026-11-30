@@ -11,6 +11,15 @@ stage retries. See [the Chinese workflow guide](docs/video_simulation.md) and
 reviewed scene/camera/metric registration and measured joints or prepared motion;
 this is not an arbitrary RGB-to-robot-motion estimator.
 
+## Serial scene workflow
+
+Use `python -m photara_forge workflow --config examples/workflow/scene.json --out runs/scene_workflow`
+for interpretation → SAM3/MoGe → per-object refinement → rigid assembly layout →
+Blender geometry review → materials → lighting → final acceptance. It supports
+current-agent file handoffs, external vision commands, resume, immutable passed
+checkpoints and explicit failed gates. See [the workflow protocol](docs/serial_workflow.md)
+and the repository skill `.agents/skills/photara-scene-workflow/SKILL.md`.
+
 Reference-conditioned 3D modeling agent with a **closed-loop geometric
 verification** MVP for Blender-oriented workflows.
 

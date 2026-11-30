@@ -3,6 +3,12 @@
 This repository provides tools that the agent orchestrates. A single end-to-end
 CLI is not required for the agent to execute the workflow.
 
+For the serial photo-to-scene workflow, read
+`.agents/skills/photara-scene-workflow/SKILL.md` and `docs/serial_workflow.md`.
+Use the `workflow` command to retain stage state, error tolerances and acceptance;
+file handoffs let the current agent perform visual reasoning without a separate
+model backend. Do not edit passed stage artifacts; use `--retry-from` for repairs.
+
 For a photo-conditioned modeling request, inspect the current code and use:
 SAM3 instance/part segmentation -> MoGe geometry/camera reference -> component
 modeling -> constrained scene layout -> typed material initialization ->
