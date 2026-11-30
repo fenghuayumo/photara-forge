@@ -1,5 +1,31 @@
 # 视频参考 → 机器人接触仿真 → 多相机视频
 
+## 桌面位置随机化
+
+固定站位时，可以用 `--bounds` 定义原位周围的矩形测试区。加 `--include-boundary` 会额外测试四个角和四条边的中点。报告分别统计原位、随机点和边界点，边界失败也会使批次进入 `needs_review`。建议先从原位附近的小范围起步，再用不同随机种子复测后扩边。测试通过仅覆盖实际运行的点。
+
+用 `--xy X Y` 可以指定水果中心在 Blender 世界坐标中的绝对位置（米）。可重复提供多个点。它和相对原位随机采样的 `--bounds` 二选一。每个点独立通过桌面支撑、IK、接触仿真和 Blender 回写门控，适合逐点检查桌面的覆盖范围。
+
+```powershell
+python -m photara_forge randomize-pick --config runs/apple_config.json --out runs/apple_targets --fruit apple --palm palm --support table --xy -0.12 -0.02 --xy -0.20 0.04 --approach 3 4.7
+```
+
+指定的是当前姿态下水果网格的 XY 包围盒中心。站位、手和参考动作的朝向保持由基线配置决定。桌面边缘、障碍物附近或需要换站位的点可能失败，单个点通过也不代表附近所有点通过。
+
+从单水果的接触式抓取配置出发。配置需声明固定桌面、自由水果、两根对向驱动夹指、一个手掌 IK 任务，以及一段持续抬起和抓持的 `acceptance.holds` 窗口。
+
+```powershell
+python -m photara_forge randomize-pick --config runs/apple_config.json --out runs/apple_xy_42 --fruit apple --palm palm --support table --bounds -0.02 0.02 -0.02 0.02 --approach 3 4.7 --samples 4 --seed 42
+```
+
+XY 是相对于基线水果位置的 Blender 世界米制偏移，顺序为 X 下限、X 上限、Y 下限、Y 上限。开始和结束时间以输出首帧为零，在闭合前完成目标过渡。每个样本保留水果高度和姿态，并检查全水果投影是否在桌面凸轮廓的边缘余量内。采样区应避开桌洞和障碍物。
+
+工具为每个位置写独立配置和工作流，重新求解手掌运动并执行接触仿真。结果写入 `results.json`，单列原位基线，随机样本的成功率包含所有失败。抓取通过需要持续抬起、相对夹爪稳定、通过声明的避碰检查，而且抓持窗口内有实测的双指同时接触。默认 80% 的仿真子步每指至少检测到 0.05 N，可在基线 `acceptance.holds` 中调整。接触统计使用 StiffGIPC 原生 `get_contacts`。
+
+使用 `--prepare-only` 只生成配置。使用同样参数加 `--resume` 继续。批量跑到物理验证，选定样本可单独运行 `video-sim --resume --until render`。目标位置取自仿真场景中的采样值。视频定位精度需另外评估。
+
+报告还记录抓持窗口内每指与水果之间的净接触力峰值。若有可信的夹持力上限，可给 hold 配置 `max_contact_force_n`，超限即失败。驱动器本身的力限制使用 `drives[].max_drive_force_n` 和 `physics.audit_drive_substeps`。未配置上限时，批量成功率只统计接触、运动和几何指标。
+
 `video-sim` 将抓苹果实验中可复用的部分整理为配置驱动工具。运行代码位于
 `photara_forge/video_sim/`，G1/苹果的物体名和实验参数只放在示例配置生成器里。
 运行时不读取旧实验脚本、不拼接修改脚本源码，也不依赖某个机器的盘符。
@@ -84,6 +110,9 @@ python -m photara_forge video-sim --config examples/video_sim/template.json --ou
 碰撞代理显式选择：`mesh`（封闭且非零体积）、`convex_hull` 或本地坐标 `box`。
 不会偷偷将凹形夹爪凸包化；橡胶垫盒子的形态与范围需要视觉校验。
 `support_samples` 可减少凸包取点，但不是物体形状精度保证。
+凹形盘子、香蕉可显式使用 `collision: {"type": "mesh", "target_triangles": 1600}`；
+这需要可选 `fast_simplification` 包，只简化碰撞网格，保留原视觉网格，并重新检查封闭性与体积。
+它不会将盘子的凹槽填成凸包；简化后的接触形态仍需查看。
 
 `requires_support: true` 的 body 必须在 `supports` 中声明支撑者。初始 Z-up 接触检查
 只有高度间隙和 XY 重叠；完整模块/桌腿/脚底支撑库存、隐藏结构与真实稳定性仍由人/agent 复核。
@@ -151,6 +180,16 @@ URDF 所有非固定、非 mimic 的主动关节必须有值，不会用零补�
 不能无限抬手掩盖场景标定错误。这个投影改变了动作，仍需与参考镜头比较。
 这是一种 Z-up 桌面约束，不能代替任意形状障碍物的优化或连续碰撞规划。
 共享关节的多个任务会在最终一起复核；本版本不提供耦合的多末端全局求解器。
+长序列可用 `planning.warm_start_path` 指向先前 `trajectory.npz` 或失败尝试的
+`ik_candidate.npz`，仅作 IK 初值；原始关节、URDF 限制和误差门限仍全部检查。
+候选关节每 60 帧保存，首次不可达即停下并记录帧号，避免丢失整段诊断。
+`planning.tasks[].orientation_weight` 调整求解目标的旋转权重，不能替代姿态误差验收。
+`pin_initial_pose: true` 保持首帧原始末端目标，防止平滑改变已经准备好的接触初态。
+`planning.joint_offsets` 可按关节声明 `[{"time_s": ..., "value": ...}, ...]` 命令修正，
+使用五次平滑插值并检查 URDF 限制；原始关节记录不被改写，修正另行保留。
+持盘阶段可在任务的 clearance 中声明 `body: "plate"`、`carried_by: "palm"` 和
+`start_s/end_s`，仅以初始相对位姿预测携带物的避障包络。盘子在物理阶段仍为 `free`，
+不绑定手掌、不接收指定运动；预测包络不能代替实际抓持验收。
 
 每个 `drives` 条目声明 child body、kinematic parent、`axis_parent`、`anchor_parent` 和
 `limits_m`。限制与目标使用 StiffGIPC 初始状态为零的相对 prismatic 坐标。
@@ -160,6 +199,34 @@ URDF 所有非固定、非 mimic 的主动关节必须有值，不会用零补�
 `physics.hz` 必须是输出 fps 的整数倍。逐子步用刚体插值指定驱动器；使用
 `move_kinematic_bodies` 保留自由刚体的摩擦历史。动态夹指使用有限驱动刚度，
 自由物体始终不接收指定位置。
+准备好的物体轨迹文件只向 `kinematic`/`slider` 提供命令；`free` 和 `fixed`
+的起始位姿取自当前 geometry 检查点，旧轨迹中的道具位置不会覆盖新的布局。
+驱动可用 `force_lock_after_s` 在接触沉降后捕获实际开度。
+默认随后转为位置保持；`lock_retain_force: true` 可保留原有夹持预载，
+同时用 `lock_position_strength` 指定柔顺位置保持强度。该强度是原生驱动比例，
+不是以 N/m 表示的弹簧常数。松开时 `force` 必须显式归零。
+`simulation.npz` 的 `drive_forces_n` 记录输出帧处的原生弹簧力加外力命令；
+可用 `max_drive_force_n` 对这些采样值门控，但这不证明子步峰值也满足限值。
+`max_position_speed_m_s` 限制位置命令速度；从力控转回位置控制时，先读取实际开度，
+再按此速度张开，避免跳到夹持期间积累的旧位置目标。
+`position_force_kp`/`position_force_kd` 可用有限力的开度伺服替代高刚度位置弹簧，
+输出由 `max_drive_force_n` 限幅；用于松爪、回撤阶段仍需满足电机力限制的情况。
+`limit_model: "penalty"` 使用原生滑动关节上下界的限位能量，并保留实际行程检查。
+可显式启用 `clamp_target_to_limits` 将越界的位置指令截到驱动配置的行程上下限。仿真报告逐指记录截断子步数，实际夹指的行程检验照常执行。
+这需要接入 `prismatic_limit_energy`/梯度和上下界初始化的原生构建；
+StiffGIPC 的 `examples/test_prismatic_position_limits.py` 检查移动父体、力控和双端限位。
+默认 `barrier` 还启用附加 IPC 限位缓冲区，其活动范围和刚度会影响可达到的开度。
+物体可声明 `friction_mu`，使用原生两侧摩擦系数的几何均值。
+这些接触系数与渲染材质粗糙度不同；由参考动作拟合的系数应保留未实测状态。
+
+经任务明确选择，可声明 `grasp_constraints`，例如
+`{body: "plate", relative_to: "palm", capture_s: 0, release_s: 6.5,
+capture_radius_m: .16, max_force_n: 20, max_torque_nm: .8}`。
+这是可释放的柔顺抓持近似：捕获实际相对姿态，用有限外力和扭矩支撑负载，
+物体仍保留动态自由度、重力和接触；释放时外加 wrench 显式清零。
+它不是纯接触/摩擦抓持成功的证明，报告会明确记录此模型、捕获距离、
+受力峰值和释放时刻。`rotation_frequency_rad_s` 用实际网格惯量设置转动增益；
+过远的捕获失败。任务要求严格纯接触夹持时，不应启用该近似。
 可选 `physics.centering` 是有界的预抓取位置反馈：声明 `tracked_body`、`movers`、
 `start_s/end_s`、`max_displacement_m`、`max_speed_m_s`；只能改动 kinematic 驱动器。
 
@@ -173,6 +240,10 @@ URDF 所有非固定、非 mimic 的主动关节必须有值，不会用零补�
 误判为仿真变形。`acceptance.holds` 同时检查持续抬起和相对夹爪位置漂移，不能只看最后高度。
 `acceptance.clearance_pairs` 使用 evaluated Blender 视觉网格，以配置的 `subframes` 频率采样；
 报告写明保守 AABB 和离散采样局限。
+多节点抓取可为每条 `acceptance.holds` 声明 `start_s/end_s`，在相应搬运窗口检查，
+避免把后续主动松手误判为抓持失败。`acceptance.deposits` 可声明 `body`、`container`、
+`radius_m`、`height_range_m`、`last_seconds`、`max_relative_speed_m_s`，检查自由物体
+在容器局部坐标中的最终质心范围和稳定性；这不证明整个表面均在盘内或支持库存完整。
 
 ```powershell
 # 输入/配置未变，重新处理规划及其后所有阶段
@@ -244,6 +315,11 @@ python -m photara_forge video-sim --config runs/apple_config.json --out runs/app
 
 ## 验证
 
+对于有限力驱动的夹指，`physics.engine.joint_limit_strength_ratio` 可以独立调节
+StiffGIPC 的行程限位罚刚度，默认保持 native 的 20000；它不增加电机驱动力。
+此参数需要包含对应配置绑定的 native 构建。完整场景还需检查线性求解精度与迭代
+上限；物体静置稳定不能代替带夹指接触的整场验收。
+
 ```powershell
 python -m pytest tests/test_video_sim.py -q
 ```
@@ -258,3 +334,29 @@ NVIDIA DLSS5 Depth/Motion 与三路 MP4 编码/完整解码均通过。
 每镜头日志为一次 reset、五次 reuse，DLSS5 分别处理六帧。
 不提供视觉 review 时正确停在 `awaiting_review`。该短序列测试不证明完整抓持或新 demo 的视觉还原精度；
 本次封装没有重新跑完整 252 帧抓取验收。
+
+## Grasp registration before physics
+
+Run `video-sim --until alignment` after planning. The stage uses the evaluated visual mesh vertices and the metric FK trajectory. Every compliant grasp needs an `alignment` declaration. For a contact-only grasp you can use `contact_grasps` with the same body, palm (`relative_to`), capture/release times and alignment fields. Each hold needs a grasp event or configured native bilateral contact checks in `acceptance.holds[].contact_bodies`. The apple example uses the native contact checks.
+
+Declare both pad patches and the intended target region as vertex indices from the current geometry checkpoint. For example, use the pitcher handle, not the vessel body. The abbreviated indices below illustrate the format. Replace them with the actual surface selections.
+
+```json
+{
+  "support": "table",
+  "approach_start_s": 3.0,
+  "pads": [{"body":"finger1","vertices":[101,102]}, {"body":"finger2","vertices":[83,84]}],
+  "target_vertices": [606,607,820,821],
+  "max_gap_m": 0.004,
+  "min_contact_span_m": 0.012,
+  "max_table_intrusion_m": 0.001
+}
+```
+
+Review the contact region in the synchronized cameras and retain evidence for its identity, pose and scale. Choose tolerances before solving. The stage checks nearest sampled pad-to-region distances at capture, distinct contact separation along the jaw line, and jaw intrusion within the horizontal tabletop footprint over the approach. The receipt records the sampled time and distances. A failed or missing declaration blocks simulation. Repair registration, mesh selection or planning and rerun in a new run for changed inputs. Reuse requires unchanged checkpoints. Force closure, triangle intersections, moving supports and full-body balance require separate validation.
+
+For calibrated image landmarks, add `alignment_observations` at the config root. Each entry binds a one-based timeline `frame`, `camera`, `body`, evaluated mesh `vertex`, observed `pixel` in the original distorted image, and `max_error_px`. The gate projects that vertex from planned FK through the camera mount, intrinsics and OpenCV distortion. Each supplied observation must pass. A receipt with zero observed landmarks establishes no camera-space registration. Use visible landmarks from the target, robot and fixed table across synchronized head/wrist views, including an earlier approach frame when capture is occluded.
+
+At the capture substep, the native compliant-grasp adapter evaluates the same contact patches again using the actual simulated body transforms. A prop displaced after planning must meet the capture check before the adapter applies its first grasp wrench.
+
+For a rigid handle modeled as a separate mesh, set `alignment.target_surface_object` to its Blender object name. Geometry extraction verifies that it belongs to the free body's animation root and exports the evaluated surface in that body's local coordinates. Select `target_vertices` on that handle. The handle follows the vessel's simulated transform and needs no separate dynamic body.

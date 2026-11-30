@@ -13,14 +13,17 @@ from .config import load_config
 from .io import artifact_hashes, read_json, sha256, write_json
 from .recording import MissingEvidence, prepare_reference
 
-STAGES = ("reference", "geometry", "planning", "physics", "retarget", "bake", "validation", "render", "acceptance")
+STAGES = ("reference", "geometry", "planning", "alignment", "physics", "retarget", "bake", "validation", "render", "acceptance")
 
 
 def inputs(c):
     paths = [c["scene_blend"]]
     paths += c.get("evidence", [])
+    paths += [b["collision"]["mesh_path"] for b in c.get("bodies", []) if b.get("collision", {}).get("mesh_path")]
+    paths += [b["visual_mesh"] for b in c.get("bodies", []) if b.get("visual_mesh")]
     paths += [c[k] for k in ("urdf", "calibration") if c.get(k)]
-    paths += [c[s][k] for s, k in [("recording", "joint_states"), ("base_motion", "path"), ("trajectory", "path")]
+    paths += [c[s][k] for s, k in [("recording", "joint_states"), ("base_motion", "path"), ("trajectory", "path"),
+                                 ("planning", "warm_start_path")]
               if c.get(s, {}).get(k)]
     for camera in c.get("cameras", []):
         paths += [camera[k] for k in ("timestamps", "video") if camera.get(k)]
@@ -84,6 +87,9 @@ class VideoSimulation:
         if stage == "planning":
             from .planning import plan
             return plan(c, context["reference"], context["geometry"], directory)
+        if stage == "alignment":
+            from .alignment import check_plan
+            return check_plan(c, context["geometry"], context["planning"], directory)
         if stage == "physics":
             resolved = directory / "config.json"
             write_json(resolved, c)
@@ -112,17 +118,27 @@ class VideoSimulation:
             write_json(directory / "retarget.json", result)
             return result
         if stage == "bake":
-            return self.blender_job("bake", directory, context["geometry"] / "prepared.blend",
-                                    geometry=context["geometry"], plan=context["retarget"], physics=context["physics"])
+            source = c["scene_blend"] if c.get("delivery", {}).get("in_memory") else context["geometry"] / "prepared.blend"
+            return self.blender_job("bake", directory, source,
+                                    geometry=context["geometry"], plan=context["retarget"], physics=context["physics"],
+                                    reference=context["reference"])
+        if stage in {"validation", "render"}:
+            source = context["bake"] / "scene.blend"
+            bake_inputs = {}
+            if c.get("delivery", {}).get("in_memory"):
+                source = c["scene_blend"]
+                bake_inputs = {"geometry": context["geometry"], "plan": context["retarget"],
+                               "physics": context["physics"], "reference": context["reference"]}
         if stage == "validation":
             from .validation import validate_physics
             physics = validate_physics(c, context["geometry"], context["physics"], directory)
-            geometry = self.blender_job("geometry_check", directory, context["bake"] / "scene.blend")
+            geometry = self.blender_job("geometry_check", directory, source, **bake_inputs)
             return {"status": "passed" if physics["status"] == geometry["status"] == "passed" else "needs_review",
                     "physics": physics, "geometry": geometry}
         if stage == "render":
             from .render import verify_temporal_log
-            result = self.blender_job("render", directory, context["bake"] / "scene.blend", reference=context["reference"])
+            bake_inputs.setdefault("reference", context["reference"])
+            result = self.blender_job("render", directory, source, **bake_inputs)
             frames = read_json(context["reference"] / "reference.json")["frames"]
             result["temporal_receipts"] = verify_temporal_log(directory / "process.log", [v["camera"] for v in result["videos"]], frames)
             from .comparison import make_comparisons
@@ -220,6 +236,6 @@ def run_video_sim(config_path, out, *, resume=False, retry_from=None, until=None
     state["status"] = "passed" if complete else "checkpointed"
     write_json(path, state)
     return {"status": state["status"], "workflow": str(path),
-            "scene": str(runner.context["bake"] / "scene.blend") if "bake" in runner.context else None,
+            "scene": str(runner.context["bake"] / "scene.blend") if "bake" in runner.context and not c.get("delivery", {}).get("in_memory") else None,
             "render": state["stages"].get("render", {}).get("result"),
             "acceptance": "passed" if complete else "pending"}

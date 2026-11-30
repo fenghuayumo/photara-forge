@@ -14,11 +14,26 @@ def build_parser() -> argparse.ArgumentParser:
         description="Reference-conditioned geometry verification for Blender agents",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+    random_pick = subparsers.add_parser("randomize-pick", help="Evaluate specified or randomly sampled tabletop goals")
+    for name in ("config", "out", "fruit", "palm", "support"):
+        random_pick.add_argument("--" + name, required=True)
+    locations = random_pick.add_mutually_exclusive_group(required=True)
+    locations.add_argument("--bounds", type=float, nargs=4, metavar=("XMIN", "XMAX", "YMIN", "YMAX"))
+    locations.add_argument("--xy", type=float, nargs=2, action="append", metavar=("X", "Y"),
+                           help="Fruit center in world meters; repeat for multiple explicit locations")
+    random_pick.add_argument("--approach", type=float, nargs=2, required=True, metavar=("START_S", "END_S"))
+    random_pick.add_argument("--seed", type=int, default=42)
+    random_pick.add_argument("--samples", type=int, default=4, help="Sample count in addition to the zero-offset baseline")
+    random_pick.add_argument("--include-boundary", action="store_true",
+                             help="With --bounds, also test corners and edge midpoints")
+    random_pick.add_argument("--margin", type=float, default=.01, help="Minimum tabletop footprint margin in meters")
+    random_pick.add_argument("--prepare-only", action="store_true")
+    random_pick.add_argument("--resume", action="store_true")
     video_sim = subparsers.add_parser("video-sim", help="Run/resume timestamped robot-video replay and StiffGIPC contact simulation")
     video_sim.add_argument("--config", required=True)
     video_sim.add_argument("--out", required=True)
     video_sim.add_argument("--resume", action="store_true")
-    video_stages = ("reference", "geometry", "planning", "physics", "retarget", "bake", "validation", "render", "acceptance")
+    from .video_sim.workflow import STAGES as video_stages
     video_sim.add_argument("--until", choices=video_stages)
     video_sim.add_argument("--retry-from", choices=video_stages)
     alternating = subparsers.add_parser("alternating-align", help="Alternate shape refinement and layout repair with scene-level rollback")
@@ -213,6 +228,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "randomize-pick":
+        from photara_forge.video_sim.randomize import run_batch
+        options = vars(args).copy()
+        options.pop("command")
+        config_path = options.pop("config")
+        result = run_batch(config_path, **options)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0 if result["status"] in {"prepared", "validated"} else 1
     if args.command == "video-sim":
         from photara_forge.video_sim import run_video_sim
         result = run_video_sim(args.config, args.out, resume=args.resume,

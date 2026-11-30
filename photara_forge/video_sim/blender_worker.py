@@ -29,8 +29,10 @@ def mesh_data(obj):
     mesh = evaluated.to_mesh()
     try:
         mesh.calc_loop_triangles()
-        vertices = np.array([vertex.co[:] for vertex in mesh.vertices])
-        faces = np.array([triangle.vertices[:] for triangle in mesh.loop_triangles], dtype=np.int32)
+        vertices = np.empty((len(mesh.vertices), 3), dtype=np.float32)
+        faces = np.empty((len(mesh.loop_triangles), 3), dtype=np.int32)
+        mesh.vertices.foreach_get("co", vertices.ravel())
+        mesh.loop_triangles.foreach_get("vertices", faces.ravel())
         if len(vertices) < 4 or len(faces) < 4 or not np.isfinite(vertices).all():
             raise ValueError(f"Body {obj.name} needs a finite nonempty volumetric mesh")
         return vertices, faces
@@ -38,7 +40,35 @@ def mesh_data(obj):
         evaluated.to_mesh_clear()
 
 
-def extract(c, reference_dir, directory):
+def apply_visual_meshes(c):
+    import bpy
+
+    for body in c["bodies"]:
+        if not body.get("visual_mesh"):
+            continue
+        obj = bpy.data.objects[body["object"]]
+        root = bpy.data.objects[body.get("animation_root", obj.name)]
+        for child in root.children_recursive:
+            if child != obj and child.type == "MESH":
+                child.hide_render = child.hide_viewport = True
+        with np.load(body["visual_mesh"]) as asset:
+            mesh = bpy.data.meshes.new(Path(body["visual_mesh"]).stem)
+            mesh.from_pydata(asset["vertices"].tolist(), [], asset["faces"].tolist())
+            mesh.update()
+            for color in asset["colors"]:
+                material = bpy.data.materials.new(f"{mesh.name} surface")
+                material.diffuse_color = (*color, 1)
+                material.use_nodes = True
+                shader = material.node_tree.nodes.get("Principled BSDF")
+                shader.inputs["Base Color"].default_value = material.diffuse_color
+                shader.inputs["Roughness"].default_value = 0.44
+                mesh.materials.append(material)
+            mesh.polygons.foreach_set("material_index", asset["material_indices"])
+            mesh.polygons.foreach_set("use_smooth", np.ones(len(mesh.polygons), dtype=bool))
+        obj.data = mesh
+
+
+def extract(c, reference_dir, directory, *, save_blend=True):
     import bpy
     from mathutils import Matrix
     # serialized origins are prepared in host Python, avoiding scipy in Blender.
@@ -48,6 +78,7 @@ def extract(c, reference_dir, directory):
     reference = np.load(Path(reference_dir) / "recording.npz")
     scene = bpy.context.scene
     scene.frame_set(int(c.get("scene_reference_frame", 1)))
+    apply_visual_meshes(c)
     if len(reference["joint_names"]):
         values = dict(zip(reference["joint_names"].tolist(), reference["q"][0]))
         for joint in robot["joints"]:
@@ -85,6 +116,18 @@ def extract(c, reference_dir, directory):
         world = np.array(obj.matrix_world)
         record = {"object": obj.name, "matrix": world.tolist(), "vertices": vertices.tolist(), "faces": faces.tolist(),
                   "visual_mesh_sha256": hashlib.sha256(vertices.tobytes()+faces.tobytes()).hexdigest()}
+        events = c.get("grasp_constraints", []) + c.get("contact_grasps", [])
+        surfaces = {e["alignment"]["target_surface_object"] for e in events
+                    if e.get("body") == body["id"] and e.get("alignment", {}).get("target_surface_object")}
+        for name in sorted(surfaces):
+            surface = bpy.data.objects.get(name)
+            assembly = bpy.data.objects[body.get("animation_root", obj.name)]
+            if surface is None or surface.type != "MESH" or (surface != assembly and surface not in assembly.children_recursive):
+                raise ValueError(f"Contact surface {name} must belong to the grasped assembly")
+            local_vertices, _ = mesh_data(surface)
+            body_from_surface = np.linalg.solve(world, np.array(surface.matrix_world))
+            body_vertices = local_vertices @ body_from_surface[:3, :3].T + body_from_surface[:3, 3]
+            record.setdefault("contact_surfaces", {})[name] = body_vertices.tolist()
         if body.get("robot_link"):
             link = bpy.data.objects[names.get(body["robot_link"], prefix+body["robot_link"])]
             relative = np.linalg.solve(np.array(link.matrix_world), world)
@@ -94,7 +137,8 @@ def extract(c, reference_dir, directory):
     # from a passing AABB contact or a chosen collision proxy.
     write_json(Path(directory) / "geometry.json", {"status": "passed", "bodies": geometry,
                "units": "m", "scope": "Evaluated scene meshes; no mesh edits", "support_declarations": c.get("supports", [])})
-    bpy.ops.wm.save_as_mainfile(filepath=str(Path(directory) / "prepared.blend"), compress=True)
+    if save_blend:
+        bpy.ops.wm.save_as_mainfile(filepath=str(Path(directory) / "prepared.blend"), compress=True)
     return {"status": "passed", "bodies": len(geometry)}
 
 
@@ -151,7 +195,7 @@ def key_transform(obj, transform, frame, *, world=False):
         obj.keyframe_insert(prop, frame=frame)
 
 
-def bake(c, geometry_dir, plan_dir, physics_dir, directory):
+def bake(c, geometry_dir, plan_dir, physics_dir, directory, reference_dir=None, *, save_blend=True):
     import bpy
     from mathutils import Matrix
     geometry = read_json(Path(geometry_dir) / "geometry.json")
@@ -161,6 +205,17 @@ def bake(c, geometry_dir, plan_dir, physics_dir, directory):
     links = c.get("robot", {}).get("links", {})
     prefix = c.get("robot", {}).get("link_prefix", "G1::")
     ids = simulation["body_ids"].tolist()
+    targets = simulation["body_transforms"].copy()
+    # Blender object transforms cannot represent the simulator's transient
+    # affine shear. Physics validation checks the original affine strain.
+    for body in c["bodies"]:
+        if body["role"] in {"slider", "free"}:
+            matrices = targets[:, ids.index(body["id"]), :3, :3]
+            initial = matrices[0].copy()
+            u, _, vh = np.linalg.svd(matrices @ np.linalg.inv(initial))
+            if np.any(np.linalg.det(u @ vh) <= 0):
+                raise ValueError(f"Simulation produced a reflected transform for {body['id']}")
+            matrices[:] = u @ vh @ initial
     # Clear inherited keyframes on controlled objects so stale curves cannot
     # leak into the new action. Unrelated room animations remain untouched.
     controlled = [bpy.data.objects[b["object"]] for b in c["bodies"] if b["role"] in {"free", "slider", "kinematic"}]
@@ -177,9 +232,18 @@ def bake(c, geometry_dir, plan_dir, physics_dir, directory):
             if root is None:
                 raise ValueError("Missing free body animation_root")
             root.animation_data_clear()
-            free_offsets[body["id"]] = (root, np.linalg.solve(np.array(geometry["bodies"][body["id"]]["matrix"]), np.array(root.matrix_world)))
+            # Initial authored grasps may parent a prop to the hand. The free
+            # rollout must bake in world space without counter-animating that
+            # parent or inheriting its nonlinear motion between frames.
+            world = root.matrix_world.copy()
+            root.parent = None
+            root.matrix_world = world
+            bpy.context.view_layer.update()
+            evidence = geometry["bodies"][body["id"]]
+            authored = np.array(evidence.get("authored_matrix", evidence["matrix"]))
+            free_offsets[body["id"]] = (root, np.linalg.solve(authored, np.array(root.matrix_world)))
     s = bpy.context.scene
-    errors = []
+    worst = {"error": 0., "body": None, "frame": None}
     for i in range(len(simulation["times"])):
         s.frame_set(i+1)
         if len(plan["joint_names"]):
@@ -191,7 +255,7 @@ def bake(c, geometry_dir, plan_dir, physics_dir, directory):
         bpy.context.view_layer.update()
         for body in c["bodies"]:
             k = ids.index(body["id"])
-            target = simulation["body_transforms"][i, k]
+            target = targets[i, k]
             obj = bpy.data.objects[body["object"]]
             if body["role"] == "free":
                 animated, offset = free_offsets[body["id"]]
@@ -209,12 +273,16 @@ def bake(c, geometry_dir, plan_dir, physics_dir, directory):
         for body in c["bodies"]:
             if body["role"] in {"kinematic", "slider", "free"}:
                 actual = np.array(bpy.data.objects[body["object"]].matrix_world)
-                errors.append(float(np.max(abs(actual-simulation["body_transforms"][i, ids.index(body["id"])]))))
+                error = float(np.max(abs(actual-targets[i, ids.index(body["id"])])))
+                if error > worst["error"]:
+                    worst = {"error": error, "body": body["id"], "frame": i+1}
     for obj in set(controlled + [root for root, _ in free_offsets.values()]):
         linear_keys(obj)
     limit = c.get("acceptance", {}).get("max_bake_matrix_error", 2e-3)
-    if max(errors, default=0) > limit:
-        raise ValueError(f"Baked hierarchy does not reproduce simulation, matrix error {max(errors)}")
+    if worst["error"] > limit:
+        write_json(Path(directory) / "bake.json", {"status": "failed", "worst_matrix_error": worst, "limit": limit})
+        raise ValueError(f"Baked hierarchy does not reproduce simulation: {worst['body']} at frame {worst['frame']}, "
+                         f"matrix error {worst['error']:.6g} exceeds {limit:.6g}")
     s.frame_start, s.frame_end, s.render.fps = 1, len(simulation["times"]), int(c["timeline"]["fps"])
     s.render.fps_base = 1.
     s.frame_set(1)
@@ -223,8 +291,14 @@ def bake(c, geometry_dir, plan_dir, physics_dir, directory):
     if c.get("delivery", {}).get("pack_simulation", True):
         text = bpy.data.texts.get("Photara_Video_Sim_Data") or bpy.data.texts.new("Photara_Video_Sim_Data")
         text.from_string(base64.encodebytes((Path(physics_dir) / "simulation.npz").read_bytes()).decode())
-    bpy.ops.wm.save_as_mainfile(filepath=str(Path(directory) / "scene.blend"), compress=True)
-    result = {"status": "passed", "max_matrix_error": max(errors, default=0), "frames": s.frame_end}
+    if reference_dir is not None:
+        for camera in c.get("cameras", []):
+            configure_camera(c, camera["id"], reference_dir)
+        if c.get("cameras"):
+            configure_camera(c, c["timeline"]["reference_camera"], reference_dir)
+    if save_blend:
+        bpy.ops.wm.save_as_mainfile(filepath=str(Path(directory) / "scene.blend"), compress=True)
+    result = {"status": "passed", "max_matrix_error": worst["error"], "worst_matrix_error": worst, "frames": s.frame_end}
     write_json(Path(directory) / "bake.json", result)
     return result
 
@@ -263,12 +337,23 @@ def configure_camera(c, camera_id, reference_dir):
 
 def geometry_check(c, directory):
     import bpy
-    from photara_forge.video_sim.validation import triangle_box_intersections
+    from photara_forge.video_sim.validation import oriented_support_bounds, triangle_box_intersections
     s = bpy.context.scene
     bodies = {b["id"]: b for b in c["bodies"]}
     pairs = c.get("acceptance", {}).get("clearance_pairs", [])
     violations = []
+    static_meshes = {}
+    for pair in pairs:
+        for body in (pair["body"], pair["support"]):
+            obj = bpy.data.objects[bodies[body]["object"]]
+            if obj.name not in static_meshes and not obj.modifiers and obj.data.shape_keys is None:
+                static_meshes[obj.name] = mesh_data(obj)
     rate = int(c.get("acceptance", {}).get("subframes", 4))
+    support_boxes = {}
+    for pair in pairs:
+        obj = bpy.data.objects[bodies[pair["support"]]["object"]]
+        if obj.name in static_meshes and obj.name not in support_boxes:
+            support_boxes[obj.name] = oriented_support_bounds(static_meshes[obj.name][0])
     for sample in range((s.frame_end-1)*rate+1):
         frame = 1+sample/rate
         s.frame_set(int(frame), subframe=frame-int(frame))
@@ -276,13 +361,15 @@ def geometry_check(c, directory):
         for pair in pairs:
             moving = bpy.data.objects[bodies[pair["body"]]["object"]]
             support = bpy.data.objects[bodies[pair["support"]]["object"]]
-            v, f = mesh_data(moving)
-            sv, _ = mesh_data(support)
+            v, f = static_meshes[moving.name] if moving.name in static_meshes else mesh_data(moving)
+            sv, _ = static_meshes[support.name] if support.name in static_meshes else mesh_data(support)
             M, SM = np.array(moving.matrix_world), np.array(support.matrix_world)
-            world = v @ M[:3, :3].T + M[:3, 3]
-            sw = sv @ SM[:3, :3].T + SM[:3, 3]
-            low, high = sw.min(0), sw.max(0)
-            tri = world[f]
+            local = np.linalg.solve(SM, M)
+            box = support_boxes.get(support.name)
+            axes, low, high = box if box is not None else oriented_support_bounds(sv)
+            transform = axes @ local
+            points = v @ transform[:3, :3].T + transform[:3, 3]
+            tri = points[f]
             candidates = np.all(tri.max(1) > low+1e-7, axis=1) & np.all(tri.min(1) < high-1e-7, axis=1)
             hits = int(triangle_box_intersections(tri[candidates], low, high).sum())
             if hits:
@@ -300,7 +387,7 @@ def geometry_check(c, directory):
         support_checks.append({**support, "gap_m": gap, "passed": bool(overlap and abs(gap) <= support.get("tolerance_m", .005))})
     result = {"status": "passed" if not violations and all(r["passed"] for r in support_checks) else "needs_review",
               "violations": violations, "supports": support_checks, "sample_rate_hz": s.render.fps*rate,
-              "scope": "Evaluated visual meshes vs conservative support AABB, sampled; initial Z-up support links only. Not continuous collision/stability certification."}
+              "scope": "Evaluated visual meshes vs conservative oriented support boxes, sampled; initial Z-up support links only. Not continuous collision/stability certification."}
     write_json(Path(directory) / "geometry_validation.json", result)
     return result
 
@@ -314,10 +401,16 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=job["blend"], load_ui=False, use_scripts=False)
     bpy.context.preferences.filepaths.save_version = 0
     action = job["action"]
+    in_memory = job["config"].get("delivery", {}).get("in_memory", False)
     if action == "extract":
-        result = extract(job["config"], job["reference"], job["out"])
-    elif action == "bake":
-        result = bake(job["config"], job["geometry"], job["plan"], job["physics"], job["out"])
+        result = extract(job["config"], job["reference"], job["out"], save_blend=not in_memory)
+    elif action == "bake" or (action in {"geometry_check", "render"} and in_memory):
+        result = bake_from_job(job, save_blend=not in_memory)
+        if action == "geometry_check":
+            result = geometry_check(job["config"], job["out"])
+        elif action == "render":
+            from photara_forge.video_sim.render import render_cameras
+            result = render_cameras(job["config"], job["reference"], job["out"])
     elif action == "geometry_check":
         result = geometry_check(job["config"], job["out"])
     elif action == "render":
@@ -327,6 +420,16 @@ def main():
         raise ValueError(f"Unknown Blender job: {action}")
     write_json(Path(job["out"]) / "worker_result.json", result)
     print("PHOTARA_VIDEO_SIM_DONE", flush=True)
+
+
+def bake_from_job(job, *, save_blend=False):
+    import bpy
+    config = job["config"]
+    if config.get("delivery", {}).get("in_memory", False):
+        bpy.context.scene.frame_set(int(config.get("scene_reference_frame", 1)))
+        apply_visual_meshes(config)
+    return bake(config, job["geometry"], job["plan"], job["physics"],
+                job["out"], job.get("reference"), save_blend=save_blend)
 
 
 if __name__ == "__main__":

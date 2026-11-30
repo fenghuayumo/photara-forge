@@ -73,8 +73,10 @@ def make_config(args):
         c["trajectory"] = {"path": absolute(args.trajectory), "times_key": "times", "transforms_key": "collider_transforms",
                            "body_ids": ["finger1", "finger2", "palm"]}
     if not args.frames or args.frames >= 240:
+        c["physics"]["contact_pairs"] = [["apple", finger] for finger in ("finger1", "finger2")]
         c["acceptance"]["holds"] = [{"body": "apple", "relative_to": "palm", "last_seconds": 1,
-                                       "min_lift_m": .04, "max_relative_rms_m": .02}]
+                                       "min_lift_m": .04, "max_relative_rms_m": .02,
+                                       "contact_bodies": ["finger1", "finger2"]}]
     if args.stiff_source:
         c["runtime"]["source_root"] = absolute(args.stiff_source)
     if args.native_dir:
