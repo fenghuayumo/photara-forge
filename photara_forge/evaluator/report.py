@@ -28,7 +28,7 @@ from photara_forge.evaluator.visualize import (
 from photara_forge.evaluator.visible_geometry import visible_geometry_metrics
 from photara_forge.reference.bundle import LoadedViewData
 from photara_forge.reference.image_analyzer import mask_stats
-from photara_forge.renderer.software import RenderResult, render_meshes
+from photara_forge.renderer.software import RenderResult, render_meshes, composite_observed_occluder
 from photara_forge.scene.geometry import build_scene_meshes, compose_scene_mesh
 from photara_forge.scene.graph import SceneGraph
 from photara_forge.scene.spatial import audit_scene_spatial
@@ -127,6 +127,9 @@ def evaluate_scene(
 
     for view_name, view in reference.items():
         render = render_meshes(meshes, view.camera)
+        raw_mask_metrics = mask_metrics(view.mask, render.mask)
+        if view.occluder_depth is not None:
+            render = composite_observed_occluder(render, view.occluder_depth)
         renders[view_name] = render
         mask_metrics_value = mask_metrics(view.mask, render.mask)
         boundary = boundary_metrics(view.mask, render.mask)
@@ -176,6 +179,8 @@ def evaluate_scene(
         view_record = {
             "view": view_name,
             "silhouette_iou": mask_metrics_value["iou"],
+            "unoccluded_mask": raw_mask_metrics,
+            "observed_occluder_used": view.occluder_depth is not None,
             "mask": mask_metrics_value,
             "boundary": boundary.to_dict() if boundary else None,
             "depth": depth,

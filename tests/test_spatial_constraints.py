@@ -69,3 +69,23 @@ def test_directional_clearance_catches_overlap_and_respects_axis():
     rule['axis_world'] = [0, 0, 0]
     with pytest.raises(ValueError):
         audit_spatial_constraints(objects, [rule])
+
+
+def test_thin_rotated_float32_bearing_patch_uses_stable_basis():
+    # Actual world-coordinate rounding of a 4 cm by 43 cm ledge exported by
+    # Blender. Starting the footprint basis on its short edge amplifies the
+    # small rounding error at the far corners.
+    top=np.array([[-3.54654121,1.93075156,2.64978194],
+                  [-3.97519565,1.96474111,2.64978194],
+                  [-3.54337931,1.97062647,2.64978194],
+                  [-3.97203398,2.00461578,2.64978194]])
+    target=np.vstack([top,top-[0,0,.012]])
+    source=np.vstack([top,top+[0,0,.024]])
+    rule=dict(name='shelf',type='supported_by_plane',source='shelf',target='ledge',
+              source_normal_world=[0,0,-1],target_normal_world=[0,0,1],
+              distance_tolerance=.006,angle_tolerance_deg=1,min_contact_coverage=.95)
+    assert audit_spatial_constraints({'shelf':source,'ledge':target},[rule])['status']=='passed'
+    # A genuine skew is not repaired by choosing a numerically stable basis.
+    skew=target.copy();skew[[2,3,6,7],0]+=.002
+    result=audit_spatial_constraints({'shelf':source,'ledge':skew},[rule])
+    assert result['status']=='failed'

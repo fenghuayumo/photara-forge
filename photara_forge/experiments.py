@@ -36,7 +36,7 @@ from photara_forge.scene.graph import SceneGraph
 # scalar parameters.  Imported-mesh parts are evaluable but not parameterically
 # repairable by the current controller and are therefore rejected.
 SUPPORTED_PARAMETERIZED_SEMANTIC_TYPES = frozenset(
-    {"lathe", "torus_arc", "tube", "curve_sweep", "box", "cylinder", "sphere"}
+    {"radial_field_solid", "profile_sweep", "lathe", "torus_arc", "tube", "curve_sweep", "box", "cylinder", "sphere", "rounded_panel", "tapered_leg", "fluted_bottle", "lobed_solid"}
 )
 
 _METRIC_DIRECTIONS: dict[str, str] = {

@@ -36,3 +36,24 @@ atomically, evaluates and rolls back regressions. Scalar actions additionally
 use local backtracking. Never declare done alongside modifications. A final edit
 needs another review round. If unsupported operations are needed, describe the
 limitation in diagnosis rather than inventing commands.
+The parameterized catalog also supports `rounded_panel` (closed rounded XY
+slab with true Z thickness, bounded bend/crown) and `tapered_leg` (square tapered
+leg with horizontal ends and a bounded XY foot offset). These families preserve
+editable geometry for upholstered furniture hypotheses; their existence does
+not certify a particular chair's hidden shape or structural support.
+`fluted_bottle` represents a hollow bottle with an ascending outer radial
+profile, bounded wall/bottom thickness and smoothly twisting longitudinal
+flutes. Use the brand reference to justify flute count/depth/twist; do not
+substitute this feature for an axisymmetric lathe when the reference is round.
+The geometry family does not establish manufacturing dimensions or label art.
+`lobed_solid` is a closed radial solid for approximately rotational fruit and
+similar forms. Its bounded exponent, taper, ellipticity, shallow lobes and axial
+dimples preserve an editable solid. Use reference evidence for every shape
+choice; a fitted lobe count or dimple depth is not a physical measurement.
+
+`radial_field_solid` supports closed, star-shaped objects with nonperiodic
+measured relief. Supply a positive nominal radius, normalized `radii` on 8..256
+latitude rings by 16..512 longitude samples, two `pole_radii`, and a bounded
+`relief_strength` in 0..1. Samples must remain in .35..1.8. Retain the registered
+views, fitting history and uncertainty; do not invent noise as observed wrinkles.
+This family cannot represent overhangs, internal cracks or separate folded sheets.

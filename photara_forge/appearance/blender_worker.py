@@ -42,6 +42,23 @@ def initialize_materials(assessments):
             if prop not in shader.inputs:
                 raise ValueError('Blender does not support material input: ' + prop)
             shader.inputs[prop].default_value = value
+        if prior.get('base_color_texture'):
+            texture=nodes.new('ShaderNodeTexImage');texture.image=bpy.data.images.load(str(prior['base_color_texture']),check_existing=True);texture.image.pack();texture.extension='REPEAT'
+            coords=nodes.new('ShaderNodeTexCoord');separate=nodes.new('ShaderNodeSeparateXYZ');links=material.node_tree.links
+            combine=nodes.new('ShaderNodeCombineXYZ')
+            mapping=prior.get('texture_mapping','object_spherical')
+            if mapping in {'generated_xy','generated_xz'}:
+                links.new(coords.outputs['Generated'],separate.inputs[0])
+                links.new(separate.outputs['X'],combine.inputs['X'])
+                links.new(separate.outputs['Y' if mapping=='generated_xy' else 'Z'],combine.inputs['Y'])
+            else:
+                normalize=nodes.new('ShaderNodeVectorMath');normalize.operation='NORMALIZE'
+                links.new(coords.outputs['Object'],normalize.inputs[0]);links.new(normalize.outputs['Vector'],separate.inputs[0])
+                angle=nodes.new('ShaderNodeMath');angle.operation='ARCTAN2';links.new(separate.outputs['Y'],angle.inputs[0]);links.new(separate.outputs['X'],angle.inputs[1])
+                u=nodes.new('ShaderNodeMath');u.operation='DIVIDE';u.inputs[1].default_value=2*math.pi;links.new(angle.outputs[0],u.inputs[0])
+                asin=nodes.new('ShaderNodeMath');asin.operation='ARCSINE';links.new(separate.outputs['Z'],asin.inputs[0]);divide=nodes.new('ShaderNodeMath');divide.operation='DIVIDE';divide.inputs[1].default_value=math.pi;links.new(asin.outputs[0],divide.inputs[0]);v=nodes.new('ShaderNodeMath');v.operation='ADD';v.inputs[1].default_value=.5;links.new(divide.outputs[0],v.inputs[0])
+                links.new(u.outputs[0],combine.inputs['X']);links.new(v.outputs[0],combine.inputs['Y'])
+            links.new(combine.outputs[0],texture.inputs['Vector']);links.new(texture.outputs['Color'],shader.inputs['Base Color'])
         material.diffuse_color = prior['initial']['Base Color']
         material['photara_material_category'] = prior['category']
         material['photara_visual_confidence'] = prior['confidence']
@@ -135,6 +152,7 @@ def main():
     graph = bpy.context.evaluated_depsgraph_get()
     names = {c[k] for c in request.get('spatial_constraints', []) for k in ['source', 'target']}
     names.update(request.get('required_supports', []))
+    names.update(request.get('inspection_objects', []))
     for name in names:
         obj = scene.objects.get(name)
         if obj is not None and obj.type == 'MESH':

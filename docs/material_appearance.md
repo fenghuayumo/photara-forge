@@ -46,7 +46,9 @@ score. Alternatives are recorded for later agent review; the optimizer does
 not automatically classify materials or switch between these categories.
 
 Supported categories are glass, transparent_plastic, metal, painted_metal,
-plastic, laminate, stone, ceramic, wood, rubber, concrete and plaster.
+plastic, laminate, stone, ceramic, wood, rubber, concrete, plaster and fabric.
+Fabric initializes an opaque, rough dielectric; loop pile, weave geometry and
+sheen remain asset-specific and are not recovered by the category preset.
 Initial input colors and candidate colors are linear Blender RGBA. A dark
 pixel behind glass is not evidence of dark glass albedo: lighting, reflection
 and the interior also affect that pixel.

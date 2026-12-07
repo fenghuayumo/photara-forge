@@ -22,6 +22,129 @@ def _positive(value: float, name: str) -> float:
     return value
 
 
+def build_rounded_panel(parameters: dict) -> trimesh.Trimesh:
+    """Closed rounded rectangular panel with a continuous bent mid-surface.
+
+    Width/depth lie in local XY; thickness is local Z separation, not a
+    zero-thickness surface. Bend curves across X; crown raises the centre.
+    """
+    w, d, t = [_positive(parameters[k], k) for k in ('width', 'depth', 'thickness')]
+    r = _positive(parameters['corner_radius'], 'corner_radius')
+    bend, crown = float(parameters.get('bend', 0)), float(parameters.get('crown', 0))
+    if not np.isfinite([w, d, t, r, bend, crown]).all() or r >= min(w, d)/2:
+        raise ValueError('rounded panel requires finite values and radius below half the shorter side')
+    if abs(bend) > w/2 or abs(crown) > min(w, d)/4:
+        raise ValueError('rounded panel curvature exceeds bounded range')
+    boundary = []
+    for cx, cy, start in [(w/2-r, d/2-r, 0), (-w/2+r, d/2-r, 90),
+                          (-w/2+r, -d/2+r, 180), (w/2-r, -d/2+r, 270)]:
+        a = np.deg2rad(np.linspace(start, start+90, 9))
+        boundary.extend(np.column_stack([cx+r*np.cos(a), cy+r*np.sin(a)]))
+    boundary = np.asarray(boundary)
+    # Sample straight sides as well as corner arcs. Otherwise a bent panel's
+    # wide interior strips become planar facets despite smooth shading.
+    closed = np.vstack([boundary, boundary[0]])
+    lengths = np.r_[0., np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))]
+    samples = np.linspace(0., lengths[-1], 128, endpoint=False)
+    boundary = np.column_stack([np.interp(samples, lengths, closed[:, axis]) for axis in range(2)])
+    n, rings = len(boundary), 10
+    xy = np.vstack([np.zeros((1, 2)), *[boundary*i/rings for i in range(1, rings+1)]])
+    z = bend*(2*xy[:, 0]/w)**2 + crown*(1-(2*xy[:, 0]/w)**2)*(1-(2*xy[:, 1]/d)**2)
+    vertices = np.vstack([np.column_stack([xy, z-t/2]), np.column_stack([xy, z+t/2])])
+    count = len(xy)
+    cap = [[0, 1+j, 1+(j+1) % n] for j in range(n)]
+    for ring in range(rings-1):
+        for j in range(n):
+            a, b = 1+ring*n+j, 1+ring*n+(j+1) % n
+            cap.extend([[a, b, b+n], [a, b+n, a+n]])
+    faces = [list(reversed(f)) for f in cap] + [[v+count for v in f] for f in cap]
+    for j in range(n):
+        a, b = 1+(rings-1)*n+j, 1+(rings-1)*n+(j+1) % n
+        faces.extend([[a, b, b+count], [a, b+count, a+count]])
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    mesh.fix_normals()
+    return mesh
+
+
+def build_tapered_leg(parameters: dict) -> trimesh.Trimesh:
+    """Splayed square leg with horizontal floor and attachment faces."""
+    top, bottom, h = [_positive(parameters[k], k) for k in ('top_width', 'bottom_width', 'height')]
+    offset = np.asarray(parameters.get('foot_offset', [0, 0]), dtype=float)
+    if offset.shape != (2,) or not np.isfinite([top, bottom, h, *offset]).all() or np.linalg.norm(offset) > h:
+        raise ValueError('invalid leg offset or dimensions')
+    square = np.array([[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]])
+    vertices = np.vstack([np.column_stack([square*bottom+offset, np.full(4, -h/2)]),
+                          np.column_stack([square*top, np.full(4, h/2)])])
+    faces = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]]
+    for i in range(4):
+        j = (i+1) % 4
+        faces.extend([[i, j, j+4], [i, j+4, i+4]])
+    return trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+
+
+def build_fluted_bottle(parameters: dict) -> trimesh.Trimesh:
+    """Hollow profiled bottle with bounded, smoothly twisting radial flutes.
+
+    Profile is an ascending outer [radius,z] envelope. The rim joins outer and
+    inner surfaces; two bottom disks retain real bottom thickness.
+    """
+    profile = np.asarray(parameters['profile'], dtype=float)
+    if profile.ndim != 2 or profile.shape[1] != 2 or not 2 <= len(profile) <= 128:
+        raise ValueError('bottle profile must have 2..128 radius/z rows')
+    wall = _positive(parameters['wall_thickness'], 'wall_thickness')
+    bottom = _positive(parameters.get('bottom_thickness', wall*2), 'bottom_thickness')
+    depth = float(parameters.get('flute_depth', 0))
+    twist = float(parameters.get('twist_degrees', 0))
+    phase = float(parameters.get('phase_degrees', 0))
+    count, sections = parameters.get('flute_count', 4), parameters.get('sections', 96)
+    if (not np.isfinite(profile).all() or not np.isfinite([wall, bottom, depth, twist, phase]).all()
+            or np.any(profile[:, 0] <= wall+depth) or np.any(np.diff(profile[:, 1]) <= 0)
+            or not 0 <= depth <= profile[:, 0].max()*.25 or abs(twist) > 180
+            or int(count) != count or not 2 <= count <= 12
+            or int(sections) != sections or not 32 <= sections <= 128):
+        raise ValueError('invalid bounded fluted bottle dimensions')
+    z0, z1 = profile[0, 1], profile[-1, 1]
+    height = z1-z0
+    if bottom >= height/4:
+        raise ValueError('bottom thickness exceeds bottle height')
+    # Insert intermediate sections so twisting flutes cannot be reduced to one
+    # long straight diagonal between the source profile's shoulder and base.
+    z = np.unique(np.r_[profile[:, 1], np.linspace(z0, z1, 49)])
+    radius = np.interp(z, profile[:, 1], profile[:, 0])
+    fraction = (z-z0)/height
+    progress = np.clip((fraction-.22)/.42, 0, 1)
+    progress = progress*progress*(3-2*progress)
+    envelope = np.minimum(np.clip(fraction/.10, 0, 1), np.clip((1-fraction)/.10, 0, 1))
+    angle = np.linspace(0, 2*np.pi, int(sections), endpoint=False)
+    groove_phase = np.deg2rad(phase+twist*progress)
+    grooves = np.exp(-.5*(np.sin(count/2*(angle[None, :]-groove_phase[:, None]))/.26)**2)
+    outer_radius = radius[:, None]-depth*envelope[:, None]*grooves
+    outer = np.stack([outer_radius*np.cos(angle), outer_radius*np.sin(angle),
+                      np.broadcast_to(z[:, None], outer_radius.shape)], axis=2)
+    inner = outer.copy()
+    inner[:, :, :2] *= ((outer_radius-wall)/outer_radius)[:, :, None]
+    inner[:, :, 2] = np.maximum(inner[:, :, 2], z0+bottom)
+    # Retain one inner ring per height, including exactly one bottom ring.
+    keep = np.r_[True, np.diff(inner[:, 0, 2]) > 1e-12]
+    rings = np.concatenate([outer, inner[keep][::-1]])
+    n = int(sections)
+    verts = rings.reshape(-1, 3).tolist()
+    faces = []
+    for ring in range(len(rings)-1):
+        for j in range(n):
+            a, b = ring*n+j, ring*n+(j+1) % n
+            faces.extend([[a, b, b+n], [a, b+n, a+n]])
+    for start, height_z, reverse in [(0, z0, True), ((len(rings)-1)*n, z0+bottom, False)]:
+        centre = len(verts)
+        verts.append([0., 0., height_z])
+        for j in range(n):
+            f = [centre, start+j, start+(j+1) % n]
+            faces.append(f[::-1] if reverse else f)
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+    mesh.fix_normals()
+    return mesh
+
+
 def build_lathe_mesh(parameters: dict) -> trimesh.Trimesh:
     if "profile" in parameters:
         profile = np.asarray(parameters["profile"], dtype=np.float64)
@@ -233,7 +356,16 @@ def _apply_transform(mesh: trimesh.Trimesh, transform: dict) -> trimesh.Trimesh:
 
 
 def build_part_mesh(part: PartNode) -> trimesh.Trimesh:
+    from photara_forge.scene.radial_field import build_radial_field_solid
+    from photara_forge.scene.lobed_solid import build_lobed_solid
+    from photara_forge.scene.profile_sweep import build_profile_sweep
     builders = {
+        "radial_field_solid": build_radial_field_solid,
+        "profile_sweep": build_profile_sweep,
+        "lobed_solid": build_lobed_solid,
+        "fluted_bottle": build_fluted_bottle,
+        "rounded_panel": build_rounded_panel,
+        "tapered_leg": build_tapered_leg,
         "lathe": build_lathe_mesh,
         "torus_arc": build_torus_arc_mesh,
         "tube": build_tube_mesh,

@@ -4,8 +4,8 @@ from __future__ import annotations
 import numpy as np
 
 
-def audit_scene_spatial(scene, meshes):
-    """Resolve optional part-local normals after candidate rotation and scale."""
+def resolve_scene_spatial_constraints(scene):
+    """Resolve optional local normals for audits outside the SceneGraph runtime."""
     import copy
     import trimesh
     constraints = copy.deepcopy(scene.spatial_constraints)
@@ -21,9 +21,14 @@ def audit_scene_spatial(scene, meshes):
             rotation = trimesh.transformations.euler_matrix(
                 *np.deg2rad(transform['rotation_euler_deg']), axes='sxyz')[:3, :3]
             spec[role + '_normal_world'] = _unit(rotation @ (_unit(spec[key]) / scale)).tolist()
+    return constraints
+
+
+def audit_scene_spatial(scene, meshes):
+    """Resolve optional part-local normals after candidate rotation and scale."""
     result = audit_spatial_constraints(
-        {name: mesh.vertices for name, mesh in meshes.items()}, constraints,
-        required_supports=scene.metadata.get('required_supports', []))
+        {name: mesh.vertices for name, mesh in meshes.items()}, resolve_scene_spatial_constraints(scene),
+        required_supports=scene.metadata.get('required_supports', []), support_exemptions=scene.metadata.get('support_exemptions'))
     result['units'] = scene.units
     return result
 
@@ -60,7 +65,7 @@ def _face(vertices, normal, side):
     return points, limit
 
 
-def audit_spatial_constraints(objects, constraints, *, required_supports=None):
+def audit_spatial_constraints(objects, constraints, *, required_supports=None, support_exemptions=None):
     """Objects map names to evaluated world vertices in a shared unit system.
 
     Normals are explicit world directions, independent of image-space fitting.
@@ -72,7 +77,13 @@ def audit_spatial_constraints(objects, constraints, *, required_supports=None):
             or any(not isinstance(n, str) or not n for n in required_supports)
             or len(set(required_supports)) != len(required_supports)):
         raise ValueError('required_supports must contain unique object names')
+    exemptions={} if support_exemptions is None else support_exemptions
+    if not isinstance(exemptions,dict) or set(exemptions)-set(objects) or set(exemptions)&set(required_supports) or any(not isinstance(v,list) or not v or any(not isinstance(e,str) or not e.strip() for e in v) for v in exemptions.values()):
+        raise ValueError('support exemptions require known, non-required objects and nonempty evidence')
+    explicitly_isolated=bool(objects) and set(exemptions)==set(objects) and not required_supports
     if not constraints and not required_supports:
+        if explicitly_isolated:
+            return {'status':'passed','constraints':[], 'support_coverage':{'status':'passed','required':[], 'missing':[], 'exemptions':exemptions},'scope':'Explicit isolated-asset inventory; no environmental supports modeled or physical stability certified.'}
         return {'status': 'unverified', 'constraints': [], 'scope': 'No spatial contracts declared.'}
     if len({c['name'] for c in constraints}) != len(constraints):
         raise ValueError('spatial constraint names must be unique')
@@ -143,7 +154,12 @@ def audit_spatial_constraints(objects, constraints, *, required_supports=None):
         if len(corners) != 4:
             records.append({**record, 'status': 'unresolved', 'reason': 'target face is not a supported rectangular patch'})
             continue
-        u = _unit(corners[1]-corners[0]); v = np.cross(b, u)
+        # Float32 world vertices can perturb a short edge's direction enough
+        # that its tiny angular error exceeds the unchanged corner tolerance
+        # at the far end of a long ledge. Use the longest real hull edge to
+        # condition the basis; do not loosen the rectangular-patch test.
+        edges = np.roll(corners, -1, axis=0)-corners
+        u = _unit(edges[np.argmax(np.linalg.norm(edges, axis=1))]); v = np.cross(b, u)
         basis = np.stack([u, v], axis=1)
         s, t = source @ basis, target @ basis
         slo, shi = s.min(0), s.max(0); tlo, thi = t.min(0), t.max(0)
@@ -188,7 +204,8 @@ def audit_spatial_constraints(objects, constraints, *, required_supports=None):
     return {'status': 'passed' if all(r['status'] == 'passed' for r in records) else 'failed',
             'support_coverage': {'required': required_supports,
                                  'missing': missing_supports,
-                                 'status': 'passed' if required_supports and not missing_supports else
+                                 'exemptions': exemptions,
+                                 'status': 'passed' if (required_supports or explicitly_isolated) and not missing_supports else
                                            'failed' if missing_supports else 'unverified'},
             'constraints': records,
             'scope': 'Declared planar placement only; distances in blend world units. '

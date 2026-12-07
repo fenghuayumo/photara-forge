@@ -77,3 +77,15 @@ def test_generated_camera_intrinsics_roundtrip(tmp_path):
             np.testing.assert_allclose([fx*x/z+recovered_cx,fx/aspect*y/z+recovered_cy],
                                        [fx*x/z+cx,fy*y/z+cy],atol=1e-10)
         assert (render.resolution_x,render.resolution_y)==(width,height)
+
+
+def test_saved_scene_restores_first_reference_camera(tmp_path):
+    import ast
+    result=export_for_blender(make_mug_scene(),make_reference_cameras(32,48),tmp_path/'export')
+    tree=ast.parse((tmp_path/'export'/'build_scene.py').read_text())
+    main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='main')
+    names=[ast.unparse(n) for n in main.body]
+    restore=next(i for i,x in enumerate(names) if 'scene.camera = bpy.data.objects[first_name]' in x)
+    save=next(i for i,x in enumerate(names) if 'save_as_mainfile' in x)
+    assert restore<save
+    assert any('scene.render.resolution_y = int(first' in x for x in names[restore:save])

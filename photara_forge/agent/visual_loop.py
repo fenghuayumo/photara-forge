@@ -81,7 +81,8 @@ def apply_actions(scene, actions):
 
 
 def run_visual_alignment(scene_path, reference_path, out_dir, *, command=None, rounds=6,
-                         resolution=192, review=None, timeout=180, search_budget=5):
+                         resolution=192, review=None, timeout=180, search_budget=5,
+                         acceptance_config=None):
     if type(rounds) is not int or rounds<1 or not 32<=resolution<=1024:
         raise ValueError('invalid iteration budget or inspection resolution')
     if review is None and (not isinstance(command,list) or not command or not all(isinstance(v,str) for v in command)):
@@ -96,7 +97,7 @@ def run_visual_alignment(scene_path, reference_path, out_dir, *, command=None, r
     from photara_forge.experiments import _validate_parameterized_scene, _validate_scene_reference_frame
     _validate_parameterized_scene(scene); _validate_scene_reference_frame(scene,bundle)
     data=bundle.load_data(Path(reference_path).parent)
-    controller=GeometryAgentController(scene,data,run_dir=out,config=ControllerConfig(capture=False))
+    controller=GeometryAgentController(scene,data,run_dir=out,config=acceptance_config or ControllerConfig(capture=False))
     best=controller._evaluate(scene).report
     score=score_report(best)
     if not np.isfinite(score): raise ValueError('nonfinite initial score')
@@ -109,7 +110,8 @@ def run_visual_alignment(scene_path, reference_path, out_dir, *, command=None, r
         scene.save(directory/'scene.json'); best.save(directory/'report.json')
         images,cameras=observation(scene,data,directory/'before',cameras,resolution)
         request={'phase':['proportions','parts_and_connections','detail'][min(2,iteration*3//rounds)],
-            'modeling_skill':skill,'scene':scene.to_dict(),'metrics':best.to_dict(),'images':images,'history':history,
+            'modeling_skill':skill,'text_spec':bundle.text_spec,
+            'scene':scene.to_dict(),'metrics':best.to_dict(),'images':images,'history':history,
             'instructions':'Inspect every image. Compare reference views to actual references; inspection-only views assess plausibility, not reconstruction truth. Diagnose volume, connections, symmetry and shape. Return JSON following modeling_skill.response and its operation catalog. Use bounded scalar actions or an atomic modeling plan. No code. done is permitted only after inspecting all views.'}
         request_path=directory/'request.json'; response_path=directory/'response.json'
         write_json(request_path,request)

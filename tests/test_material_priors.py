@@ -70,3 +70,20 @@ def test_direct_render_state_cannot_bypass_the_category_guard():
         guard_material_action(dict(kind='material',name='PF_cabinet_glazing',
                                    property='Transmission Weight',value=0.),priors)
     assert normalize_material_priors(priors)[0]['category']=='glass'
+
+
+@pytest.mark.parametrize('mapping', ['object_spherical', 'generated_xy', 'generated_xz'])
+def test_texture_mapping_keeps_typed_material_guards(mapping):
+    prior = assessment(base_color_texture='retained_surface.png', texture_mapping=mapping)
+    result = normalize_material_priors([prior])[0]
+    assert result['texture_mapping'] == mapping
+    assert result['initial']['Transmission Weight'] >= .8
+    with pytest.raises(ValueError, match='category'):
+        guard_material_action(dict(kind='material', name='PF_cabinet_glazing',
+                                   property='Transmission Weight', value=0.), [result])
+
+
+def test_unknown_texture_projection_is_rejected():
+    with pytest.raises(ValueError, match='supported mapping'):
+        normalize_material_priors([assessment(base_color_texture='surface.png',
+                                              texture_mapping='invented_projection')])

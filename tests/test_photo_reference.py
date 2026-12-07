@@ -52,3 +52,35 @@ def test_learned_score_penalizes_bad_or_missing_geometry():
     report.metrics.update(depth_mae_normalized=0.,normal_angular_error=0.,visible_point_distance_normalized=0.,geometry_overlap_fraction=1.)
     assert score_report(report)==pytest.approx(1.)
     assert missing<score_report(report)
+
+
+def test_scene_union_preserves_separate_instances_and_explicit_selection(tmp_path):
+    class SceneSegmenter:
+        def segment(self, rgb, prompt):
+            assert prompt != 'whole scene'  # union mode never needs a scene instance
+            a = np.zeros((2,16,16), bool)
+            if prompt == 'left object':
+                a[0, :, :8] = True
+                a[1, :, 8:] = True
+            else:
+                a[0, :, 8:] = True
+                a[1, :, :8] = True
+            return SegmentationResult(a, np.array([.6, .9]))
+    image = tmp_path/'photo.png'
+    Image.new('RGB', (16,16)).save(image)
+    result = prepare_photo_reference(image, tmp_path/'reference', prompt='whole scene',
+        moge_checkpoint='test', target_mode='part_union',
+        part_prompts={'left':'left object','right':'right object'},
+        part_instance_indices={'left':0,'right':0},
+        segmentation_backend=SceneSegmenter(), geometry_backend=Geometry())
+    data = ReferenceBundle.load(result['bundle']).load_data(tmp_path/'reference')['photo']
+    assert data.mask.all()
+    assert data.part_masks['left'][:, :8].all()
+    assert not data.part_masks['left'][:, 8:].any()
+    assert read_perception(result)['parts']['left']['selected_index'] == 0
+
+
+def read_perception(result):
+    import json
+    from pathlib import Path
+    return json.loads(Path(result['perception']).read_text())

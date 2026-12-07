@@ -179,3 +179,21 @@ def _rasterize_mesh(
         normal_region[closer] = normal.astype(np.float32)
         part_region = part_buffer[min_y : max_y + 1, min_x : max_x + 1]
         part_region[closer] = part_index
+
+
+def composite_observed_occluder(render: RenderResult, occluder_depth: np.ndarray) -> RenderResult:
+    """Composite measured context depth into prediction, never the target mask.
+
+    Both depth maps use the same calibrated camera-Z and units. An occluder
+    behind the modeled object cannot erase its pixels. The original unoccluded
+    prediction remains available to callers for separate reporting.
+    """
+    import copy
+    occ=np.asarray(occluder_depth)
+    if occ.shape!=render.depth.shape or np.isnan(occ).any() or (occ<=0).any():
+        raise ValueError('occluder must be positive camera-Z or infinity and match camera size')
+    result=copy.deepcopy(render)
+    hidden=np.isfinite(occ)&(occ<result.depth)&result.mask
+    result.mask[hidden]=False;result.depth[hidden]=np.inf
+    result.normal[hidden]=0;result.part_ids[hidden]=0
+    return result

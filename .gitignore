@@ -9,3 +9,5 @@ dist/
 build/
 *.blend1
 
+/output/
+/outputs/

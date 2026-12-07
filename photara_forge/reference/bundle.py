@@ -28,6 +28,7 @@ class ReferenceView:
     part_mask_paths: dict[str, str] = field(default_factory=dict)
     source: str = "unknown"
     metadata: dict[str, Any] = field(default_factory=dict)
+    occluder_depth_path: str | None = None
     points_camera_path: str | None = None
     geometry_valid_path: str | None = None
 
@@ -42,6 +43,7 @@ class ReferenceView:
             "part_mask_paths": dict(self.part_mask_paths),
             "source": self.source,
             "metadata": dict(self.metadata),
+            "occluder_depth_path": self.occluder_depth_path,
             "points_camera_path": self.points_camera_path,
             "geometry_valid_path": self.geometry_valid_path,
         }
@@ -58,6 +60,7 @@ class ReferenceView:
             part_mask_paths=dict(data.get("part_mask_paths", {})),
             source=str(data.get("source", "unknown")),
             metadata=dict(data.get("metadata", {})),
+            occluder_depth_path=data.get("occluder_depth_path"),
             points_camera_path=data.get("points_camera_path"),
             geometry_valid_path=data.get("geometry_valid_path"),
         )
@@ -145,6 +148,7 @@ class LoadedViewData:
     part_masks: dict[str, np.ndarray] = field(default_factory=dict)
     rgb: np.ndarray | None = None
     source: str = "unknown"
+    occluder_depth: np.ndarray | None = None
     points_camera: np.ndarray | None = None
     geometry_valid: np.ndarray | None = None
 
@@ -159,6 +163,9 @@ class LoadedViewData:
                 f"mask for {view.camera.name} has shape {mask.shape}, "
                 f"expected {(view.camera.height, view.camera.width)}"
             )
+        occluder = _load_float_map(path_of(view.occluder_depth_path))
+        if occluder is not None and (occluder.shape != mask.shape or np.isnan(occluder).any() or (occluder <= 0).any()):
+            raise ValueError("occluder depth must be positive camera-Z or infinity, at image resolution")
         depth = _load_float_map(path_of(view.depth_path))
         normal = _load_float_map(path_of(view.normal_path))
         confidence = _load_float_map(path_of(view.confidence_path))
@@ -203,6 +210,7 @@ class LoadedViewData:
             part_masks=part_masks,
             rgb=rgb,
             source=view.source,
+            occluder_depth=occluder,
             points_camera=points,
             geometry_valid=geometry_valid,
         )

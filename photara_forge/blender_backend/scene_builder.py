@@ -175,8 +175,8 @@ def configure_pass_output(pass_dir, camera_name):
         layers = tree.nodes.new("CompositorNodeRLayers")
         output = tree.nodes.new("CompositorNodeOutputFile")
         output.base_path = pass_dir
-        output.format.image_settings.file_format = "OPEN_EXR"
-        output.format.image_settings.color_depth = "32"
+        output.format.file_format = "OPEN_EXR"
+        output.format.color_depth = "32"
         output.file_slots[0].path = "depth_"
         output.file_slots.new("normal_")
         tree.links.new(layers.outputs["Depth"], output.inputs[0])
@@ -297,6 +297,15 @@ def main():
         import_part(part_id)
     add_cameras()
     render_all()
+    # Downstream single-view appearance bindings use the first reference view.
+    first_name = next(iter(CAMERAS))
+    first = CAMERAS[first_name]
+    scene = bpy.context.scene
+    scene.camera = bpy.data.objects[first_name]
+    scene.render.resolution_x = int(first["width"])
+    scene.render.resolution_y = int(first["height"])
+    scene.render.pixel_aspect_x = 1.0
+    scene.render.pixel_aspect_y = first["fx"] / first["fy"]
     blend_path = os.path.join(OUTPUT_DIR, "scene.blend")
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
     with open(os.path.join(OUTPUT_DIR, "blender_manifest.json"), "w", encoding="utf-8") as handle:

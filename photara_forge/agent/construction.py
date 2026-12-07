@@ -9,6 +9,12 @@ from photara_forge.scene.graph import PartNode
 from photara_forge.scene.geometry import build_scene_meshes
 
 PARAMETERS = {
+    "radial_field_solid": {"radius", "radii", "pole_radii", "relief_strength"},
+    "profile_sweep": {"path", "profile", "sections", "rings", "ridge_depth", "ridge_count", "radius_scale", "start", "end"},
+    'lobed_solid': {'radius', 'height', 'exponent', 'taper', 'lobe_depth', 'lobes', 'phase_degrees', 'top_dimple', 'bottom_dimple', 'ellipticity', 'sections', 'rings'},
+    'fluted_bottle': {'profile', 'wall_thickness', 'bottom_thickness', 'flute_depth', 'flute_count', 'twist_degrees', 'phase_degrees', 'sections'},
+    'rounded_panel': {'width', 'depth', 'thickness', 'corner_radius', 'bend', 'crown'},
+    'tapered_leg': {'top_width', 'bottom_width', 'height', 'foot_offset'},
     'box': {'extents'}, 'cylinder': {'radius', 'height', 'sections'},
     'sphere': {'radius', 'subdivisions'},
     'lathe': {'profile', 'outer_radius', 'height', 'wall_thickness', 'bottom_thickness', 'sections'},
@@ -63,6 +69,20 @@ def apply_modeling_operations(scene, operations):
             if set(op) != {'operation', 'part_id', 'parameter', 'value'}:
                 raise ValueError('invalid set_parameter fields')
             candidate = apply_actions(candidate, [{k: v for k, v in op.items() if k != 'operation'}])
+        elif kind == 'set_radial_patch':
+            if set(op) != {'operation', 'part_id', 'row', 'col', 'values'}:
+                raise ValueError('radial patch requires part_id, row, col and values')
+            part=candidate.part(op['part_id'])
+            if part.semantic_type != 'radial_field_solid' or part.id in scene.metadata.get('protected_parts', []) or any(k in part.protected_parameters for k in ('radii', 'parameters.radii')):
+                raise ValueError('radial patch requires an editable radial field')
+            row,col=op['row'],op['col'];values=np.asarray(op['values'],dtype=float)
+            field=np.asarray(part.parameters['radii'],dtype=float).copy()
+            if type(row) is not int or type(col) is not int or row<0 or col<0 or values.ndim!=2 or not all(1<=n<=32 for n in values.shape):
+                raise ValueError('radial patch must be 1..32 by 1..32 at nonnegative integer coordinates')
+            if row+values.shape[0]>field.shape[0] or col+values.shape[1]>field.shape[1] or not np.isfinite(values).all() or (values<.35).any() or (values>1.8).any():
+                raise ValueError('radial patch exceeds field or radial bounds')
+            field[row:row+values.shape[0],col:col+values.shape[1]]=values
+            part.parameters['radii']=field.tolist()
         elif kind == 'add_part':
             if set(op) != {'operation', 'part'} or not isinstance(op['part'], dict):
                 raise ValueError('add_part requires a part object')

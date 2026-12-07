@@ -43,14 +43,17 @@ def select_instance(result: SegmentationResult, shape, index=None, target=None):
 
 def infer_models(rgb, prompt, part_prompts, *, sam_checkpoint=None, moge_checkpoint,
                  device="cuda", threshold=0.5, resolution_level=9, refine_steps=3, fov_x=None,
-                 segmentation_backend=None, geometry_backend=None, moge_version="3"):
+                 segmentation_backend=None, geometry_backend=None, moge_version="3", target_mode="prompt"):
     if moge_version not in {"2", "3"}:
         raise ValueError("moge_version must be 2 or 3")
     own_sam = segmentation_backend is None
     sam = segmentation_backend or Sam3Backend(sam_checkpoint, device=device, threshold=threshold)
     try:
-        target = sam.segment(rgb, prompt)
+        target = sam.segment(rgb, prompt) if target_mode == 'prompt' else None
         parts = {name: sam.segment(rgb, text) for name, text in part_prompts.items()}
+        if target is None:
+            target = SegmentationResult(np.zeros((1, *rgb.shape[:2]), dtype=bool), np.ones(1),
+                                        {'model': 'sam3', 'selection': 'selected_part_union'})
     finally:
         if own_sam:
             sam.close()  # release SAM before loading MoGe on the same GPU
@@ -85,7 +88,8 @@ def prepare_photo_reference(image_path, out_dir, *, prompt, moge_checkpoint,
                             sam_checkpoint=None, part_prompts=None, instance_index=None,
                             device="cuda", threshold=0.5, resolution_level=9, refine_steps=3,
                             fov_x=None, max_side=1024, scale_anchor=None, known_distance_m=None,
-                            inference_python=None, segmentation_backend=None, geometry_backend=None, moge_version="3"):
+                            inference_python=None, segmentation_backend=None, geometry_backend=None, moge_version="3",
+                            target_mode="prompt", part_instance_indices=None):
     """Run perception once; reuse bundle.json in evaluate/align/export-blender.
 
     World +Z is image-up, +X is image-right, +Y is camera-forward. The selected
@@ -96,6 +100,11 @@ def prepare_photo_reference(image_path, out_dir, *, prompt, moge_checkpoint,
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ValueError("output must be a new or empty directory")
     parts = dict(part_prompts or {})
+    indices = dict(part_instance_indices or {})
+    if target_mode not in {'prompt', 'part_union'} or (target_mode == 'part_union' and not parts):
+        raise ValueError('target_mode must be prompt or part_union with nonempty part prompts')
+    if set(indices)-set(parts) or any(type(v) is not int or v < 0 for v in indices.values()):
+        raise ValueError('part instance indices must name known parts and nonnegative integer indices')
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("target prompt must be nonempty")
     if any(not re.fullmatch(r"[A-Za-z0-9_-]+", name) or not isinstance(text, str) or not text.strip()
@@ -115,7 +124,8 @@ def prepare_photo_reference(image_path, out_dir, *, prompt, moge_checkpoint,
     h, w = rgb.shape[:2]
     config = dict(prompt=prompt, part_prompts=parts, sam_checkpoint=sam_checkpoint,
                   moge_checkpoint=moge_checkpoint, device=device, threshold=threshold,
-                  resolution_level=resolution_level, refine_steps=refine_steps, fov_x=fov_x, moge_version=moge_version)
+                  resolution_level=resolution_level, refine_steps=refine_steps, fov_x=fov_x, moge_version=moge_version,
+                  target_mode=target_mode)
     if inference_python:
         if segmentation_backend is not None or geometry_backend is not None:
             raise ValueError("injected backends cannot be combined with inference_python")
@@ -123,10 +133,18 @@ def prepare_photo_reference(image_path, out_dir, *, prompt, moge_checkpoint,
     else:
         target_result, part_results, geometry = infer_models(rgb, **config,
             segmentation_backend=segmentation_backend, geometry_backend=geometry_backend)
-    mask, target_meta = select_instance(target_result, (h, w), instance_index)
     part_masks, part_meta = {}, {}
-    for name, result in part_results.items():
-        part_masks[name], part_meta[name] = select_instance(result, (h, w), target=mask)
+    if target_mode == 'part_union':
+        if instance_index is not None:
+            raise ValueError('target instance_index is incompatible with part_union')
+        for name, result in part_results.items():
+            part_masks[name], part_meta[name] = select_instance(result, (h, w), indices.get(name))
+        mask = np.logical_or.reduce(list(part_masks.values()))
+        target_meta = {'model': 'sam3', 'selection': 'selected_part_union', 'parts': list(parts)}
+    else:
+        mask, target_meta = select_instance(target_result, (h, w), instance_index)
+        for name, result in part_results.items():
+            part_masks[name], part_meta[name] = select_instance(result, (h, w), indices.get(name), target=mask)
 
     depth = np.array(geometry.depth, dtype=np.float64, copy=True)
     k = np.array(geometry.intrinsics, dtype=np.float64, copy=True)

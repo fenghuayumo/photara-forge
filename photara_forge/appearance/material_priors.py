@@ -27,6 +27,10 @@ def _preset(defaults, bounds, candidates):
             'candidates': candidates}
 
 MATERIAL_PRESETS = {
+    'fabric': _preset({'Base Color': [.80, .77, .69, 1.], 'Roughness': .95,
+                       'Specular IOR Level': .25},
+                      {**_DIELECTRIC, 'Roughness': [.7, 1.]},
+                      {'Roughness': [.8, .95, 1.]}),
     'glass': _preset({'Base Color': [.92, .96, .94, 1.], 'Transmission Weight': 1.,
                       'Roughness': .10, 'IOR': 1.45},
                      {'Metallic': [0., 0.], 'Transmission Weight': [.8, 1.],
@@ -100,7 +104,7 @@ def normalize_material_priors(priors):
             raise ValueError('material assessment must be an object')
         unknown = set(raw)-{'id', 'part_id', 'object_label', 'objects', 'category',
                            'confidence', 'evidence', 'source', 'material_name',
-                           'initial', 'refine', 'alternatives', 'assessment_status'}
+                           'initial', 'refine', 'alternatives', 'assessment_status', 'base_color_texture', 'texture_mapping'}
         if unknown:
             raise ValueError('unknown material assessment fields: ' + str(sorted(unknown)))
         name, category = raw.get('id'), raw.get('category')
@@ -155,6 +159,9 @@ def normalize_material_priors(priors):
         alternatives = raw.get('alternatives', [])
         if not isinstance(alternatives, list) or any(c not in MATERIAL_PRESETS or c == category for c in alternatives):
             raise ValueError('alternatives must name other supported material categories')
+        texture = raw.get('base_color_texture')
+        if texture is not None and (not isinstance(texture,str) or not texture.strip() or raw.get('texture_mapping','object_spherical') not in {'object_spherical','generated_xy','generated_xz'}):
+            raise ValueError('base color texture requires a path and a supported mapping')
         result.append({**copy.deepcopy(raw), 'material_name': material_name,
                        'source': 'agent_visual_assessment', 'initial': inputs,
                        'refine': copy.deepcopy(refine), 'alternatives': alternatives,

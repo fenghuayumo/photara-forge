@@ -147,6 +147,7 @@ def run_appearance(config_path, out_dir, *, blender=None):
             raise ValueError('source blend changed during search')
         request = dict(blend=blend, state=list(state.values()), fingerprint=fingerprint,
                        material_priors=priors if initialize else [],
+                       inspection_objects=sorted(config.get('support_exemptions', {})),
                        required_supports=config.get('required_supports', []),
                        spatial_constraints=config.get('spatial_constraints', []),
                        samples=samples, render=str(directory/'render.png'),
@@ -165,7 +166,7 @@ def run_appearance(config_path, out_dir, *, blender=None):
             raise ValueError('fixed scene fingerprint mismatch')
         candidate = np.asarray(Image.open(directory/'render.png').convert('RGB'))
         spatial = audit_spatial_constraints(receipt['world_geometry'], config.get('spatial_constraints', []),
-            required_supports=config.get('required_supports', []))
+            required_supports=config.get('required_supports', []), support_exemptions=config.get('support_exemptions'))
         if spatial['status'] == 'failed':
             write(directory/'report.json', {'geometry_status': 'failed_spatial_constraints', 'spatial': spatial})
             raise ValueError('spatial constraints failed; repair scene placement before appearance fitting')

@@ -212,6 +212,8 @@ def run_part_evaluation(config_path, out_dir, *, blender=None):
         raise ValueError('Blender executable required')
     out.mkdir(parents=True, exist_ok=True)
     request = dict(blend=str(blend), state=[], samples=config.get('samples', 32),
+                   required_supports=config.get('required_supports', []),
+                   inspection_objects=sorted({n for p in config['parts'] for n in p['objects']}),
                    spatial_constraints=config.get('spatial_constraints', []),
                    render=str(out/'render.png'), receipt=str(out/'receipt.json'),
                    object_ids=str(out/'object_ids.png'))
@@ -230,7 +232,8 @@ def run_part_evaluation(config_path, out_dir, *, blender=None):
     np.save(out/'object_ids.npy', indices)
     render = np.asarray(Image.open(out/'render.png').convert('RGB'))
     report = evaluate_mappings(reference, render, indices, receipt['object_ids'], mappings, out)
-    report['spatial'] = audit_spatial_constraints(receipt['world_geometry'], config.get('spatial_constraints', []))
+    report['spatial'] = audit_spatial_constraints(receipt['world_geometry'], config.get('spatial_constraints', []),
+        required_supports=config.get('required_supports', []), support_exemptions=config.get('support_exemptions'))
     if report['spatial']['status'] == 'failed':
         report['geometry_status'] = 'failed_spatial_constraints'
     (out/'config.json').write_text(json.dumps(config, indent=2))

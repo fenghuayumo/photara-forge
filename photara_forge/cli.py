@@ -36,6 +36,12 @@ def build_parser() -> argparse.ArgumentParser:
     from .video_sim.workflow import STAGES as video_stages
     video_sim.add_argument("--until", choices=video_stages)
     video_sim.add_argument("--retry-from", choices=video_stages)
+    workflow = subparsers.add_parser('workflow', help='Run/resume serial photo-conditioned scene reconstruction')
+    workflow.add_argument('--config', required=True)
+    workflow.add_argument('--out', required=True)
+    workflow.add_argument('--resume', action='store_true')
+    workflow.add_argument('--retry-from', choices=('interpretation', 'perception', 'perception_review',
+        'components', 'assembly', 'layout', 'geometry', 'materials', 'lighting', 'acceptance'))
     alternating = subparsers.add_parser("alternating-align", help="Alternate shape refinement and layout repair with scene-level rollback")
     alternating.add_argument("--scene", required=True)
     alternating.add_argument("--reference", required=True)
@@ -242,6 +248,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                                retry_from=args.retry_from, until=args.until)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result["status"] in {"passed", "checkpointed"} else (2 if result["status"].startswith("awaiting_") else 1)
+    if args.command == 'workflow':
+        from photara_forge.workflow import run_workflow
+        result = run_workflow(args.config, args.out, resume=args.resume, retry_from=args.retry_from)
+        print(json.dumps(result, indent=2))
+        return 0 if result['status'] == 'passed' else (2 if result['status'] == 'awaiting_agent' else 1)
     if args.command == "alternating-align":
         from photara_forge.agent.alternating import AlternatingConfig
         from photara_forge.pipeline import align_reference_alternating
